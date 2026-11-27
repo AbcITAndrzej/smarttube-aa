@@ -1,0 +1,81 @@
+name: Build SmartTube AA (newgit) + optional GitHub copy
+
+on:
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: "Gradle task, np. :smarttubetv:assembleStmobileDebug"
+        default: ":smarttubetv:assembleStmobileDebug"
+      tag:
+        description: "Tag wydania na newgit (i GitHub)"
+        default: "latest-newgit"
+      push_to_github:
+        description: "Wysłać kopię (kod + APK) na GitHub? (true/false)"
+        default: "false"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: https://code.forgejo.org/actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 11
+        uses: https://github.com/actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "11"
+
+      - name: Signing key (optional, secret SMARTTUBE_AA_SIGNING_KEYSTORE_B64)
+        env:
+          KS: ${{ secrets.SMARTTUBE_AA_SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS" ]; then echo "::warning::Brak klucza – APK podpisany kluczem debug runnera (nie zaktualizuje wersji z GitHuba)"; exit 0; fi
+          printf '%s' "$KS" | base64 -d > "$RUNNER_TEMP/aa.keystore"
+          printf 'storeFile=%s\nstorePassword=android\nkeyAlias=androiddebugkey\nkeyPassword=android\n' "$RUNNER_TEMP/aa.keystore" > keystore.properties
+
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew ${{ inputs.flavor }} --console=plain --no-daemon --max-workers=2
+
+      - name: Collect APKs
+        run: |
+          mkdir -p out
+          find smarttubetv/build/outputs/apk -name '*.apk' -exec cp {} out/ \;
+          (cd out && sha256sum *.apk > SHA256SUMS.txt) && ls -lh out
+
+      - name: Publish release on newgit
+        env:
+          TOKEN: ${{ secrets.NEWGIT_TOKEN || github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          API="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}"
+          H="Authorization: token $TOKEN"
+          ID=$(curl -sf -H "$H" "$API/releases/tags/$TAG" | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])' 2>/dev/null || true)
+          if [ -n "$ID" ]; then curl -sf -X DELETE -H "$H" "$API/releases/$ID"; curl -s -X DELETE -H "$H" "$API/tags/$TAG"; fi
+          ID=$(curl -sf -H "$H" -H 'Content-Type: application/json' -X POST "$API/releases" \
+            -d "{\"tag_name\":\"$TAG\",\"target_commitish\":\"$GITHUB_SHA\",\"name\":\"SmartTube AA $TAG\",\"body\":\"Build $GITHUB_SHA\"}" \
+            | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+          for f in out/*; do curl -sf -H "$H" -F "attachment=@$f" "$API/releases/$ID/assets?name=$(basename $f)" >/dev/null; done
+
+      - name: Copy to GitHub (secrets GH_MIRROR_TOKEN, var GH_MIRROR_REPO)
+        if: ${{ inputs.push_to_github == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
+          GH_REPO: ${{ vars.GH_MIRROR_REPO || 'AbcITAndrzej/smarttube-aa' }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "::error::Brak sekretu GH_MIRROR_TOKEN"; exit 1; }
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" "HEAD:refs/heads/${GITHUB_REF_NAME}"
+          GA="https://api.github.com/repos/${GH_REPO}"
+          H1="Authorization: Bearer $GH_TOKEN"
+          OLD=$(curl -s -H "$H1" "$GA/releases/tags/$TAG" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("id",""))')
+          [ -n "$OLD" ] && curl -s -X DELETE -H "$H1" "$GA/releases/$OLD" && curl -s -X DELETE -H "$H1" "$GA/git/refs/tags/$TAG"
+          ID=$(curl -sf -H "$H1" -X POST "$GA/releases" \
+            -d "{\"tag_name\":\"$TAG\",\"target_commitish\":\"$GITHUB_SHA\",\"name\":\"SmartTube AA $TAG (z newgit)\",\"make_latest\":\"false\"}" \
+            | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+          for f in out/*; do curl -sf -H "$H1" -H 'Content-Type: application/octet-stream' --data-binary "@$f" \
+            "https://uploads.github.com/repos/${GH_REPO}/releases/$ID/assets?name=$(basename $f)" >/dev/null; done
