@@ -15,7 +15,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: arm64
     steps:
       - name: Checkout
         uses: https://code.forgejo.org/actions/checkout@v4
@@ -69,7 +69,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           test -n "$GH_TOKEN" || { echo "::error::Brak sekretu GH_MIRROR_TOKEN"; exit 1; }
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" "HEAD:refs/heads/${GITHUB_REF_NAME}"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" "HEAD:refs/heads/${GITHUB_REF_NAME}"
           GA="https://api.github.com/repos/${GH_REPO}"
           H1="Authorization: Bearer $GH_TOKEN"
           OLD=$(curl -s -H "$H1" "$GA/releases/tags/$TAG" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("id",""))')
