@@ -16,17 +16,20 @@ on:
 jobs:
   build:
     runs-on: arm64
+    container:
+      image: localhost/forgejo-smarttube-aa:arm64-jdk11-20261203
     steps:
       - name: Checkout
         uses: https://code.forgejo.org/actions/checkout@v4
         with:
           fetch-depth: 0
+          github-server-url: https://newgit.netyvo.com
 
-      - name: Set up Java 11
-        uses: https://github.com/actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "11"
+      - name: Verify the Android toolchain
+        run: |
+          set -eu
+          java -version
+          test -f "$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
 
       - name: Signing key (optional, secret SMARTTUBE_AA_SIGNING_KEYSTORE_B64)
         env:
@@ -39,7 +42,7 @@ jobs:
       - name: Build
         run: |
           chmod +x gradlew
-          ./gradlew ${{ inputs.flavor }} --console=plain --no-daemon --max-workers=2
+          ./gradlew -Pandroid.aapt2FromMavenOverride="$SMARTTUBE_AAPT2" ${{ inputs.flavor }} --console=plain --no-daemon --max-workers=2
 
       - name: Collect APKs
         run: |
@@ -52,7 +55,7 @@ jobs:
           TOKEN: ${{ secrets.NEWGIT_TOKEN || github.token }}
           TAG: ${{ inputs.tag }}
         run: |
-          API="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}"
+          API="https://newgit.netyvo.com/api/v1/repos/${GITHUB_REPOSITORY}"
           H="Authorization: token $TOKEN"
           ID=$(curl -sf -H "$H" "$API/releases/tags/$TAG" | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])' 2>/dev/null || true)
           if [ -n "$ID" ]; then curl -sf -X DELETE -H "$H" "$API/releases/$ID"; curl -s -X DELETE -H "$H" "$API/tags/$TAG"; fi

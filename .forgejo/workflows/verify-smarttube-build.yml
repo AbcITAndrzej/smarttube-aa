@@ -1,0 +1,25 @@
+name: Verify SmartTube AA build
+on:
+  workflow_dispatch:
+jobs:
+  verify:
+    runs-on: arm64
+    container:
+      image: localhost/forgejo-smarttube-aa:arm64-jdk11-20261203
+    steps:
+      - name: Checkout
+        uses: https://code.forgejo.org/actions/checkout@v4
+        with:
+          persist-credentials: false
+          github-server-url: https://newgit.netyvo.com
+      - name: Compile signed debug APKs
+        run: |
+          set -eu
+          java -version
+          test -f "$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
+          chmod +x gradlew
+          ./gradlew -Pandroid.aapt2FromMavenOverride="$SMARTTUBE_AAPT2" :smarttubetv:assembleStmobileDebug --console=plain --no-daemon --max-workers=2
+          APK=$(find smarttubetv/build/outputs/apk -type f -name '*arm64-v8a.apk' -print -quit)
+          test -n "$APK"
+          "$ANDROID_SDK_ROOT/build-tools/30.0.3/apksigner" verify "$APK"
+          ls -lh "$APK"
