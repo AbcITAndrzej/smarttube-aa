@@ -1,8 +1,19 @@
 {
   "package": {
-    "downloadUrl": "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.56/SmartTube-AA-Music-aa1.56-arm64-v8a.apk",
+    "downloadUrl": "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.57/SmartTube-AA-Music-aa1.57-arm64-v8a.apk",
     "downloadUrlList_arm64-v8a": [
-      "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.56/SmartTube-AA-Music-aa1.56-arm64-v8a.apk"
+      "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.57/SmartTube-AA-Music-aa1.57-arm64-v8a.apk"
+    ]
+  },
+  "aa1.57": {
+    "versionCode": 2441,
+    "changelog": [
+      "Added automatic Radio Browser API mirror failover (de2/fi1/de1/all) so station sync and paging keep working if a single mirror has DNS issues.",
+      "Includes all aa1.56 SABR/PoToken/JS solver playback fixes, bottom navigation bar inset fix, Android Auto Radio/Music source switch improvements, and Diagnostics ZIP export."
+    ],
+    "changelog_pl": [
+      "Dodano automatyczny failover serwerów Radio Browser (de2/fi1/de1/all) — synchronizacja i ładowanie stacji radia działają nawet przy problemach DNS pojedynczego hosta.",
+      "Zawiera komplet poprawek aa1.56: stabilne odtwarzanie SABR/PoToken/JS solver, dolny pasek nawigacji, przełącznik Radio/Muzyka w Android Auto oraz eksport logów do ZIP."
     ]
   },
   "aa1.56": {
