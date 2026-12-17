@@ -90,6 +90,7 @@ public class YouTubeMediaFormat implements MediaFormat {
         mediaFormat.mSegmentUrlList = format.getSegmentUrlList();
         mediaFormat.mGlobalSegmentList = format.getGlobalSegmentList();
         mediaFormat.mLanguage = format.getLanguage();
+        mediaFormat.mXtags = format.getXtags();
         mediaFormat.mTargetDurationSec = format.getTargetDurationSec();
         mediaFormat.mLmt = format.getLastModified();
         // For true multi-audio tracks expose YouTube's logical display name

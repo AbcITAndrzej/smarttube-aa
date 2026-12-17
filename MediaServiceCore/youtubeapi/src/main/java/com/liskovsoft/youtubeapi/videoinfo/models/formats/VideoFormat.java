@@ -47,6 +47,7 @@ public class VideoFormat {
     private int mAverageBitrate;
     @JsonPath("$.projectionType")
     private String mProjectionType;
+    @JsonPath("$.xtags")
     private String mXtags;
     @JsonPath("$.width")
     private int mWidth = -1;

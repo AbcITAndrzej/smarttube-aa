@@ -1,5 +1,6 @@
 package com.liskovsoft.youtubeapi.common.helpers
 
+import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper
 import com.liskovsoft.sharedutils.helpers.Helpers
 import com.liskovsoft.youtubeapi.app.AppService
 import com.liskovsoft.googlecommon.common.locale.LocaleManager
@@ -72,7 +73,10 @@ internal class QueryBuilder(private val client: AppClient) {
 
         if (playerDataCheck()) {
             if (cpn == null)
-                cpn = appService.clientPlaybackNonce // get it somewhere else?
+                cpn = if (client.isTvPotRequired || client == AppClient.WEB_DUMMY)
+                    YouTubeHelper.generateCPNParameter2()
+                else
+                    appService.clientPlaybackNonce // get it somewhere else?
 
             // The downgraded legacy TV player uses the same five-digit timestamp as WEB.
             if (signatureTimestamp == null || signatureTimestamp == -1)

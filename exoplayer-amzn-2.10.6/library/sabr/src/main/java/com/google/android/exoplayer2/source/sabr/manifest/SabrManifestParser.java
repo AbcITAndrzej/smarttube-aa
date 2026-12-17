@@ -9,10 +9,12 @@ import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.Format;
 import com.google.android.exoplayer2.drm.DrmInitData;
 import com.google.android.exoplayer2.drm.DrmInitData.SchemeData;
+import com.google.android.exoplayer2.metadata.Metadata;
 import com.google.android.exoplayer2.source.sabr.manifest.SegmentBase.SegmentList;
 import com.google.android.exoplayer2.source.sabr.manifest.SegmentBase.SegmentTemplate;
 import com.google.android.exoplayer2.source.sabr.manifest.SegmentBase.SegmentTimelineElement;
 import com.google.android.exoplayer2.source.sabr.manifest.SegmentBase.SingleSegmentBase;
+import com.google.android.exoplayer2.source.sabr.parser.models.SabrFormatMetadata;
 import com.google.android.exoplayer2.source.sabr.protos.videostreaming.StreamerContext.ClientInfo;
 import com.google.android.exoplayer2.source.sabr.protos.videostreaming.StreamerContext.ClientName;
 import com.google.android.exoplayer2.util.MimeTypes;
@@ -387,6 +389,11 @@ public class SabrManifestParser {
                         codecs,
                         isDrc,
                         lastModified);
+
+        if (!TextUtils.isEmpty(mediaFormat.getXtags())) {
+            format = format.copyWithMetadata(
+                    new Metadata(new SabrFormatMetadata(mediaFormat.getXtags(), language)));
+        }
 
         SegmentBase segmentBase = null;
 
