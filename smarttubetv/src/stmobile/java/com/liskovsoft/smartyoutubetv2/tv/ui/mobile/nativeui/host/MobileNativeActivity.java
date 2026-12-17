@@ -17,6 +17,7 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
 import androidx.fragment.app.Fragment;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.liskovsoft.smartyoutubetv2.tv.R;
@@ -100,6 +101,15 @@ public class MobileNativeActivity extends AppCompatActivity implements MobileNav
             originalNavigationBarContrastEnforced = window.isNavigationBarContrastEnforced();
         }
         bottomNavigation = findViewById(R.id.mobile_bottom_navigation);
+        // mobileRoot already applies fitsSystemWindows="true" in non-playback mode.
+        // Prevent Material BottomNavigationView from caching bottom gesture-bar padding
+        // during fullscreen playback transitions, which otherwise crushes icons onto labels.
+        ViewCompat.setOnApplyWindowInsetsListener(bottomNavigation, (v, insets) -> {
+            if (v.getPaddingBottom() != 0) {
+                v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), 0);
+            }
+            return insets;
+        });
         navigator = new MobileFragmentNavigator(this);
         bottomNavigation.setOnItemSelectedListener(item -> {
             if (syncingBottomNavigation) return true;
@@ -355,6 +365,16 @@ public class MobileNativeActivity extends AppCompatActivity implements MobileNav
             }
         }
         mobileRoot.requestApplyInsets();
+        if (!playback && bottomNavigation != null) {
+            if (bottomNavigation.getPaddingBottom() != 0) {
+                bottomNavigation.setPadding(
+                        bottomNavigation.getPaddingLeft(),
+                        bottomNavigation.getPaddingTop(),
+                        bottomNavigation.getPaddingRight(),
+                        0);
+            }
+            bottomNavigation.requestLayout();
+        }
     }
 
     int destinationFor(Fragment fragment) {

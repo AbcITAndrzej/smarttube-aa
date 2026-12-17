@@ -37,6 +37,7 @@ import java.util.Locale;
 /** User-visible local diagnostics. Reports are copied to clipboard only; nothing is uploaded. */
 public final class DiagnosticsFragment extends Fragment {
     private static final int REQUEST_EXPORT_SESSION_LOG = 702;
+    private static final int REQUEST_EXPORT_SESSION_LOG_ZIP = 703;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable sessionLogTick = this::tickSessionLogUi;
@@ -50,6 +51,8 @@ public final class DiagnosticsFragment extends Fragment {
     private View sessionLogStart;
     private View sessionLogStop;
     private View sessionLogSave;
+    private View sessionLogSaveZip;
+    private boolean sessionLogExporting;
 
     public static DiagnosticsFragment newInstance() {
         return new DiagnosticsFragment();
@@ -232,28 +235,55 @@ public final class DiagnosticsFragment extends Fragment {
         sessionLogStart = null;
         sessionLogStop = null;
         sessionLogSave = null;
+        sessionLogSaveZip = null;
         report = null;
         super.onDestroyView();
     }
 
     @Override public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_EXPORT_SESSION_LOG || resultCode != Activity.RESULT_OK
+        boolean asZip = requestCode == REQUEST_EXPORT_SESSION_LOG_ZIP;
+        if ((requestCode != REQUEST_EXPORT_SESSION_LOG && !asZip)
+                || resultCode != Activity.RESULT_OK
                 || data == null || data.getData() == null || sessionLogger == null) {
             return;
         }
 
         Uri destination = data.getData();
-        try (OutputStream output = requireContext().getContentResolver().openOutputStream(destination)) {
-            if (output == null) throw new IOException("Cannot open destination file");
-            sessionLogger.copyLastLog(output);
-            Toast.makeText(requireContext(), R.string.mobile_diagnostic_log_saved,
-                    Toast.LENGTH_LONG).show();
-        } catch (IOException error) {
-            Toast.makeText(requireContext(),
-                    getString(R.string.mobile_diagnostic_log_save_error, error.getMessage()),
-                    Toast.LENGTH_LONG).show();
-        }
+        Context appContext = requireContext().getApplicationContext();
+        DiagnosticSessionLogger logger = sessionLogger;
+        sessionLogExporting = true;
+        updateSessionLogUi();
+        Toast.makeText(appContext, R.string.mobile_diagnostic_log_saving,
+                Toast.LENGTH_SHORT).show();
+
+        new Thread(() -> {
+            IOException exportError = null;
+            try (OutputStream output = appContext.getContentResolver().openOutputStream(destination)) {
+                if (output == null) throw new IOException("Cannot open destination file");
+                if (asZip) {
+                    logger.copyLastLogAsZip(output);
+                } else {
+                    logger.copyLastLog(output);
+                }
+            } catch (IOException error) {
+                exportError = error;
+            }
+            IOException finalError = exportError;
+            ui.post(() -> {
+                sessionLogExporting = false;
+                if (isAdded()) updateSessionLogUi();
+                if (finalError == null) {
+                    Toast.makeText(appContext, R.string.mobile_diagnostic_log_saved,
+                            Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(appContext,
+                            appContext.getString(R.string.mobile_diagnostic_log_save_error,
+                                    finalError.getMessage()),
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "ST-Diagnostic-Export").start();
     }
 
     private void attachSessionLogSection() {
@@ -269,10 +299,12 @@ public final class DiagnosticsFragment extends Fragment {
         sessionLogStart = section.findViewById(R.id.mobile_diagnostic_log_start);
         sessionLogStop = section.findViewById(R.id.mobile_diagnostic_log_stop);
         sessionLogSave = section.findViewById(R.id.mobile_diagnostic_log_save);
+        sessionLogSaveZip = section.findViewById(R.id.mobile_diagnostic_log_save_zip);
 
         sessionLogStart.setOnClickListener(v -> startSessionLog());
         sessionLogStop.setOnClickListener(v -> stopSessionLog());
-        sessionLogSave.setOnClickListener(v -> exportSessionLog());
+        sessionLogSave.setOnClickListener(v -> exportSessionLog(false));
+        sessionLogSaveZip.setOnClickListener(v -> exportSessionLog(true));
     }
 
     private void startSessionLog() {
@@ -303,8 +335,8 @@ public final class DiagnosticsFragment extends Fragment {
         }
     }
 
-    private void exportSessionLog() {
-        if (sessionLogger == null || sessionLogger.isRecording()) return;
+    private void exportSessionLog(boolean asZip) {
+        if (sessionLogger == null || sessionLogger.isRecording() || sessionLogExporting) return;
         File file = sessionLogger.getLastFile();
         if (file == null || !file.isFile()) {
             Toast.makeText(requireContext(), R.string.mobile_diagnostic_log_no_file,
@@ -312,11 +344,14 @@ public final class DiagnosticsFragment extends Fragment {
             return;
         }
 
+        String mimeType = asZip ? "application/zip" : "text/plain";
+        String title = asZip ? DiagnosticSessionLogger.getZipFileName(file) : file.getName();
+        int requestCode = asZip ? REQUEST_EXPORT_SESSION_LOG_ZIP : REQUEST_EXPORT_SESSION_LOG;
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("text/plain")
-                .putExtra(Intent.EXTRA_TITLE, file.getName());
-        startActivityForResult(intent, REQUEST_EXPORT_SESSION_LOG);
+                .setType(mimeType)
+                .putExtra(Intent.EXTRA_TITLE, title);
+        startActivityForResult(intent, requestCode);
     }
 
     private void scheduleSessionLogTick() {
@@ -352,9 +387,11 @@ public final class DiagnosticsFragment extends Fragment {
             sessionLogStatus.setText(R.string.mobile_diagnostic_log_status_idle);
         }
 
-        if (sessionLogStart != null) sessionLogStart.setEnabled(!active);
+        boolean canExport = !active && !sessionLogExporting && last != null && last.isFile();
+        if (sessionLogStart != null) sessionLogStart.setEnabled(!active && !sessionLogExporting);
         if (sessionLogStop != null) sessionLogStop.setEnabled(active);
-        if (sessionLogSave != null) sessionLogSave.setEnabled(!active && last != null && last.isFile());
+        if (sessionLogSave != null) sessionLogSave.setEnabled(canExport);
+        if (sessionLogSaveZip != null) sessionLogSaveZip.setEnabled(canExport);
     }
 
     private static String formatDuration(long elapsedMs) {

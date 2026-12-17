@@ -30,6 +30,9 @@ import java.util.Locale;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.Deflater;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Explicit, user-controlled playback diagnostic recorder.
@@ -180,6 +183,36 @@ public final class DiagnosticSessionLogger implements MobileDiagnostics.SessionS
         }
     }
 
+    public void copyLastLogAsZip(OutputStream output) throws IOException {
+        File file = getLastFile();
+        if (file == null || !file.isFile()) throw new IOException("No diagnostic session file");
+        if (output == null) throw new IOException("Destination stream is null");
+
+        byte[] buffer = new byte[COPY_BUFFER_SIZE];
+        try (FileInputStream input = new FileInputStream(file);
+             ZipOutputStream zip = new ZipOutputStream(output)) {
+            zip.setLevel(Deflater.DEFAULT_COMPRESSION);
+            ZipEntry entry = new ZipEntry(file.getName());
+            entry.setTime(file.lastModified());
+            zip.putNextEntry(entry);
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                zip.write(buffer, 0, read);
+            }
+            zip.closeEntry();
+            zip.finish();
+            zip.flush();
+        }
+    }
+
+    public static String getZipFileName(File file) {
+        String name = file == null ? "SmartTube-session.txt" : file.getName();
+        if (name.endsWith(".txt")) {
+            return name.substring(0, name.length() - 4) + ".zip";
+        }
+        return name + ".zip";
+    }
+
     @Override public void onDiagnosticLine(String line) {
         if (!recording) return;
         writeLine("[ST-DIAG] " + (line == null ? "<null>" : line));
@@ -267,7 +300,13 @@ public final class DiagnosticSessionLogger implements MobileDiagnostics.SessionS
                     process.getInputStream(), StandardCharsets.UTF_8), 16 * 1024)) {
                 String line;
                 while (recording && (line = input.readLine()) != null) {
-                    writeLine("[LOGCAT] " + line);
+                    if (shouldSuppressLogcatLine(line)) continue;
+                    if (line.length() > 2048 && (line.contains(" D OkHttp") || line.contains(" V OkHttp"))) {
+                        writeLine("[LOGCAT] " + line.substring(0, 512)
+                                + " ... [truncated " + line.length() + " chars]");
+                    } else {
+                        writeLine("[LOGCAT] " + line);
+                    }
                 }
             }
             if (!recording) return true;
@@ -281,6 +320,12 @@ public final class DiagnosticSessionLogger implements MobileDiagnostics.SessionS
             if (logcatProcess == process) logcatProcess = null;
             if (process != null) process.destroy();
         }
+    }
+
+    private static boolean shouldSuppressLogcatLine(String line) {
+        // OkHttpProfiler dumps raw binary SABR/media response bodies and multi-MB JS players
+        // under OKPRFL_* tags, hitting the 64 MiB limit in ~60 seconds.
+        return line.contains("OKPRFL_");
     }
 
     private String describeNetwork() {

@@ -3417,42 +3417,103 @@ public final class SmartTubeAutoMusicService extends MediaBrowserServiceCompat {
         String targetPrefix = targetRadio ? PREF_MODE_RADIO_PREFIX : PREF_MODE_MUSIC_PREFIX;
         String savedTargetId = resumePrefs == null ? null
                 : resumePrefs.getString(modeKey(targetPrefix, PREF_VIDEO_ID), null);
+        boolean savedTargetMatchesMode = savedTargetId != null
+                && !savedTargetId.trim().isEmpty()
+                && RadioStationRepository.isRadioMediaId(savedTargetId) == targetRadio;
 
         MobileDiagnostics.info("P14-Radio",
                 "switch source from=" + (currentRadio ? "radio" : "music")
                         + " to=" + (targetRadio ? "radio" : "music")
-                        + " saved=" + savedTargetId);
+                        + " saved=" + savedTargetId
+                        + " matchesMode=" + savedTargetMatchesMode);
         // Preserve the exact return position before replacing the shared current-selection keys.
         if (activeItem != null && activeQueueIndex >= 0) {
             savePlaybackProgress(lastPlaybackPositionMs);
         }
         if (playbackRepository != null) playbackRepository.pause();
+        updatePlaybackState(PlaybackStateCompat.STATE_BUFFERING, 0L, 0f);
 
-        if (savedTargetId != null && !savedTargetId.trim().isEmpty()) {
-            copyModeSelectionToCurrent(targetPrefix);
-            resetActiveSelectionForSourceSwitch();
-            requestResumePlayback("source-switch");
-            return;
+        if (savedTargetMatchesMode) {
+            boolean radioStationReady = !targetRadio
+                    || (radioRepository != null && radioRepository.getStation(
+                            RadioStationRepository.stationIdFromMediaId(savedTargetId)) != null);
+            if (radioStationReady) {
+                copyModeSelectionToCurrent(targetPrefix);
+                resetActiveSelectionForSourceSwitch();
+                if (requestResumePlayback("source-switch")) {
+                    return;
+                }
+                MobileDiagnostics.warn("P14-Radio",
+                        "source switch saved resume returned false; falling back to catalog");
+            }
         }
 
         if (targetRadio) {
-            List<MediaBrowserCompat.MediaItem> stations = createRadioItems(true);
-            if (stations.isEmpty()) stations = createRadioItems(false);
-            if (!stations.isEmpty()) {
-                playBrowserMediaId(stations.get(0).getMediaId());
+            if (playFirstAvailableRadioStation()) {
+                return;
+            }
+            if (radioRepository == null) {
+                radioRepository = RadioStationRepository.get(getApplicationContext());
+            }
+            if (radioRepository != null) {
+                MobileDiagnostics.info("P14-Radio",
+                        "switch to radio: local cache empty, syncing catalog");
+                radioRepository.sync(new RadioStationRepository.SyncCallback() {
+                    @Override public void onSuccess(int stationCount) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            if (!playFirstAvailableRadioStation()) {
+                                MobileDiagnostics.warn("P14-Radio",
+                                        "switch to radio failed after sync: stationCount=" + stationCount);
+                                updatePlaybackState(PlaybackStateCompat.STATE_PAUSED,
+                                        lastPlaybackPositionMs, 0f);
+                            }
+                        });
+                    }
+
+                    @Override public void onError(String message) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            MobileDiagnostics.warn("P14-Radio",
+                                    "switch to radio sync error=" + message);
+                            updatePlaybackState(PlaybackStateCompat.STATE_PAUSED,
+                                    lastPlaybackPositionMs, 0f);
+                        });
+                    }
+                });
             } else {
                 MobileDiagnostics.warn("P14-Radio",
                         "switch to radio ignored: station cache is empty");
+                updatePlaybackState(PlaybackStateCompat.STATE_PAUSED, lastPlaybackPositionMs, 0f);
             }
             return;
         }
 
+        resetActiveSelectionForSourceSwitch();
         String loadedMusic = findFirstLoadedMusicBrowserId();
         if (loadedMusic != null) {
             playBrowserMediaId(loadedMusic);
-        } else {
-            loadFirstMusicForSourceSwitch();
+            return;
         }
+        if (isOfflineAaEnabled() && !isNetworkAvailable() && hasOfflineMedia()) {
+            List<MediaBrowserCompat.MediaItem> offlineItems = createOfflineRecentItems();
+            if (!offlineItems.isEmpty()) {
+                playBrowserMediaId(offlineItems.get(0).getMediaId());
+                return;
+            }
+        }
+        loadFirstMusicForSourceSwitch(0);
+    }
+
+    private boolean playFirstAvailableRadioStation() {
+        List<MediaBrowserCompat.MediaItem> stations = createRadioItems(true);
+        if (stations.isEmpty()) stations = createRadioRecentItems();
+        if (stations.isEmpty()) stations = createRadioItems(false);
+        if (!stations.isEmpty()) {
+            playBrowserMediaId(stations.get(0).getMediaId());
+            return true;
+        }
+        return false;
     }
 
     private void resetActiveSelectionForSourceSwitch() {
@@ -3472,12 +3533,27 @@ public final class SmartTubeAutoMusicService extends MediaBrowserServiceCompat {
     }
 
     private String findFirstLoadedMusicBrowserId() {
+        String[] preferredSources = { "music", "liked", "history", "home" };
+        for (String preferred : preferredSources) {
+            for (Map.Entry<String, List<String>> entry : queueByContainer.entrySet()) {
+                String source = sourceByContainer.get(entry.getKey());
+                if (!preferred.equals(source) || entry.getValue() == null) continue;
+                for (String browserId : entry.getValue()) {
+                    MobileMediaItem item = mediaByBrowserId.get(browserId);
+                    if (item != null && item.isPlayable()
+                            && !RadioStationRepository.isRadioMediaId(item.getId())) {
+                        return browserId;
+                    }
+                }
+            }
+        }
+        // Fallback: any loaded non-radio playable queue (e.g. user playlists or offline music).
         for (Map.Entry<String, List<String>> entry : queueByContainer.entrySet()) {
-            String source = sourceByContainer.get(entry.getKey());
-            if (!"music".equals(source) || entry.getValue() == null) continue;
+            if (entry.getValue() == null) continue;
             for (String browserId : entry.getValue()) {
                 MobileMediaItem item = mediaByBrowserId.get(browserId);
-                if (item != null && !RadioStationRepository.isRadioMediaId(item.getId())) {
+                if (item != null && item.isPlayable()
+                        && !RadioStationRepository.isRadioMediaId(item.getId())) {
                     return browserId;
                 }
             }
@@ -3485,23 +3561,34 @@ public final class SmartTubeAutoMusicService extends MediaBrowserServiceCompat {
         return null;
     }
 
-    private void loadFirstMusicForSourceSwitch() {
+    private void loadFirstMusicForSourceSwitch(int pageIndex) {
+        final String[] fallbackPages = { "music", "history", "home" };
+        if (pageIndex >= fallbackPages.length || browseRepository == null) {
+            MobileDiagnostics.warn("P13-AA-Playback",
+                    "source switch: exhausted music fallback pages without playable item");
+            updatePlaybackState(PlaybackStateCompat.STATE_PAUSED, lastPlaybackPositionMs, 0f);
+            return;
+        }
+        final String pageId = fallbackPages[pageIndex];
         final MobileRequest[] holder = { MobileRequest.NONE };
         try {
-            MobileRequest request = browseRepository.loadBrowse("music",
+            MobileRequest request = browseRepository.loadBrowse(pageId,
                     new MobileResultCallback<MobileBrowsePayload>() {
                         @Override public void onSuccess(MobileBrowsePayload payload) {
                             mainHandler.post(() -> {
                                 MobileRequest current = holder[0];
                                 if (current != null) activeBrowseRequests.remove(current);
-                                if (destroyed || payload == null) return;
-                                convertPayload("music", payload);
+                                if (destroyed) return;
+                                if (payload != null) {
+                                    convertPayload(pageId, payload);
+                                }
                                 String browserId = findFirstLoadedMusicBrowserId();
                                 if (browserId != null) {
                                     playBrowserMediaId(browserId);
                                 } else {
                                     MobileDiagnostics.warn("P13-AA-Playback",
-                                            "source switch: music page has no playable item");
+                                            "source switch: page=" + pageId + " has no playable item, trying next");
+                                    loadFirstMusicForSourceSwitch(pageIndex + 1);
                                 }
                             });
                         }
@@ -3510,8 +3597,10 @@ public final class SmartTubeAutoMusicService extends MediaBrowserServiceCompat {
                             mainHandler.post(() -> {
                                 MobileRequest current = holder[0];
                                 if (current != null) activeBrowseRequests.remove(current);
+                                if (destroyed) return;
                                 MobileDiagnostics.warn("P13-AA-Playback",
-                                        "source switch: music load failed " + error);
+                                        "source switch: page=" + pageId + " load failed " + error + ", trying next");
+                                loadFirstMusicForSourceSwitch(pageIndex + 1);
                             });
                         }
                     });
@@ -3519,7 +3608,8 @@ public final class SmartTubeAutoMusicService extends MediaBrowserServiceCompat {
             activeBrowseRequests.add(holder[0]);
         } catch (Throwable error) {
             MobileDiagnostics.error("P13-AA-Playback",
-                    "source switch: music load threw", error);
+                    "source switch: page=" + pageId + " load threw", error);
+            loadFirstMusicForSourceSwitch(pageIndex + 1);
         }
     }
 

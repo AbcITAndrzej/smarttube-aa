@@ -20,10 +20,11 @@
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/mobile_bottom_navigation"
         android:layout_width="0dp"
-        android:layout_height="@dimen/mobile_bottom_nav_height"
+        android:layout_height="wrap_content"
         android:background="?attr/colorSurface"
         android:elevation="8dp"
-        android:minHeight="48dp"
+        android:minHeight="@dimen/mobile_bottom_nav_height"
+        android:paddingBottom="0dp"
         app:itemIconSize="@dimen/mobile_bottom_nav_icon_size"
         app:itemRippleColor="?attr/colorControlHighlight"
         app:labelVisibilityMode="labeled"

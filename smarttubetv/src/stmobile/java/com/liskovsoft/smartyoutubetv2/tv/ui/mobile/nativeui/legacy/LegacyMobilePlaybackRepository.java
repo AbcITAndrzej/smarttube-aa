@@ -556,6 +556,10 @@ public final class LegacyMobilePlaybackRepository implements MobilePlaybackRepos
                 setPlayWhenReady(false);
                 suppressPresenterResume = true;
                 releaseEngineOnly();
+            } else if (!initialized) {
+                // Switching from Media3 Radio/Offline back to VOD must not let presenter.onViewResumed()
+                // restore a stale item right before presenter.onNewVideo(resolved).
+                suppressPresenterResume = true;
             }
             ensureEngine();
             ended = false;

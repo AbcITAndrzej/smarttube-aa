@@ -10,12 +10,14 @@
     "changelog": [
       "Fixed playback cuts, pauses, and 60-second stalls by porting upstream SmartTube SABR ReloadPlayerResponse and PoToken status handling.",
       "Updated TV and WEB BotGuard PoToken providers (TvPoTokenWebView4 + BotGuardIdentity) to produce trusted tokens and eliminate HTTP 403/ATTESTATION_PENDING interruptions.",
-      "Updated unified JS n/sig challenge solver (yt.solver.core.js) with warm V8 runtime and prevented null caching of TV player code on transient network errors."
+      "Updated unified JS n/sig challenge solver (yt.solver.core.js) with warm V8 runtime and prevented null caching of TV player code on transient network errors.",
+      "Fixed bottom navigation bar icon overlap after fullscreen playback, improved Android Auto Radio/Music source switching, and added ZIP export to Diagnostics."
     ],
     "changelog_pl": [
       "Naprawiono częste przycięcia, pauzy i zatrzymywanie odtwarzania przez obsługę SABR ReloadPlayerResponse i statusów PoToken z najnowszego SmartTube.",
       "Zaktualizowano generatory PoToken TV i WEB (TvPoTokenWebView4 + BotGuardIdentity), eliminując błędy 403 i przerwy ATTESTATION_PENDING po ~60 s.",
-      "Zaktualizowano solver wyzwań JS n/sig (yt.solver.core.js) ze współdzielonym V8 i usunięto trwałe cache'owanie pustego skryptu TV po chwilowym błędzie sieci."
+      "Zaktualizowano solver wyzwań JS n/sig (yt.solver.core.js) ze współdzielonym V8 i usunięto trwałe cache'owanie pustego skryptu TV po chwilowym błędzie sieci.",
+      "Naprawiono nakładanie ikon dolnego paska po wyjściu z odtwarzacza, poprawiono przełącznik Radio/Muzyka w Android Auto i dodano eksport logu diagnostycznego do ZIP."
     ]
   },
   "aa1.55-video-exp": {
