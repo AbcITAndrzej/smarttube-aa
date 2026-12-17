@@ -1,8 +1,19 @@
 {
   "package": {
-    "downloadUrl": "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.57/SmartTube-AA-Music-aa1.57-arm64-v8a.apk",
+    "downloadUrl": "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.58/SmartTube-AA-Music-aa1.58-arm64-v8a.apk",
     "downloadUrlList_arm64-v8a": [
-      "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.57/SmartTube-AA-Music-aa1.57-arm64-v8a.apk"
+      "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.58/SmartTube-AA-Music-aa1.58-arm64-v8a.apk"
+    ]
+  },
+  "aa1.58": {
+    "versionCode": 2442,
+    "changelog": [
+      "Restored always-accessible back/exit arrow during parked Android Auto fullscreen video playback and kept car display controls inside Android Auto safe window bounds.",
+      "Added periodic background-resume update check (every 6h) in addition to immediate startup auto-update check."
+    ],
+    "changelog_pl": [
+      "Przywrócono stale dostępną strzałkę powrotu/wyjścia z pełnoekranowego wideo w Android Auto na postoju (bez chowania górnego paska za nakładką auta).",
+      "Rozszerzono automatyczne sprawdzanie aktualizacji przy uruchomieniu aplikacji o ponowne sprawdzanie po powrocie z długiego tła (co 6 h)."
     ]
   },
   "aa1.57": {

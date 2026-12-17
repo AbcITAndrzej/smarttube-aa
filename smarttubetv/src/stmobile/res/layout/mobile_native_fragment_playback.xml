@@ -349,6 +349,21 @@
     </LinearLayout>
 
     <com.google.android.material.button.MaterialButton
+        android:id="@+id/mobile_car_exit_button"
+        style="@style/Widget.SmartTube.Mobile.PlayerRoundButton"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="12dp"
+        android:contentDescription="@string/mobile_native_back"
+        android:visibility="gone"
+        app:icon="@drawable/mobile_ic_back_24"
+        app:iconGravity="textStart"
+        app:iconPadding="0dp"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/mobile_player_unlock_button"
         style="@style/Widget.SmartTube.Mobile.PlayerButton"
         android:layout_width="wrap_content"

@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.View;
 import android.view.Window;
@@ -48,6 +49,7 @@ public class MobileNativeActivity extends AppCompatActivity implements MobileNav
     private static final int REQUEST_POST_NOTIFICATIONS = 3208;
     private static final int REQUEST_STARTUP_INSTALL_PERMISSION = 3209;
     private static final long STARTUP_FLOW_DELAY_MS = 700L;
+    private static final long RESUME_UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1_000L;
     private MobileFragmentNavigator navigator;
     private BottomNavigationView bottomNavigation;
     private boolean syncingBottomNavigation;
@@ -61,6 +63,7 @@ public class MobileNativeActivity extends AppCompatActivity implements MobileNav
     private boolean waitingForSignInReturn;
     private boolean pendingSignedHomeReload;
     private boolean startupUpdateStarted;
+    private long lastAutoUpdateCheckElapsedMs;
     private View mobileRoot;
     private int originalSystemUiVisibility;
     private int originalStatusBarColor;
@@ -160,6 +163,12 @@ public class MobileNativeActivity extends AppCompatActivity implements MobileNav
             startupHandler.postDelayed(this::reloadHomeIfSigned, 1500L);
             startupHandler.postDelayed(this::reloadHomeIfSigned, 4000L);
             startupHandler.postDelayed(this::startAutomaticUpdateIfEnabled, 350L);
+        } else if (startupUpdateStarted && shouldRunStartupFlow()
+                && lastAutoUpdateCheckElapsedMs > 0L
+                && SystemClock.elapsedRealtime() - lastAutoUpdateCheckElapsedMs
+                        >= RESUME_UPDATE_CHECK_INTERVAL_MS) {
+            startupUpdateStarted = false;
+            startupHandler.postDelayed(this::startAutomaticUpdateIfEnabled, STARTUP_FLOW_DELAY_MS);
         }
     }
 
@@ -232,6 +241,9 @@ public class MobileNativeActivity extends AppCompatActivity implements MobileNav
     /** Projected/embedded hosts must not display phone startup dialogs. */
     protected boolean shouldRunStartupFlow() { return true; }
 
+    /** Projected/embedded hosts keep fitsSystemWindows=true so car chrome never hides controls. */
+    protected boolean shouldUseImmersivePlaybackWindow() { return true; }
+
     /** Specialized hosts may reject creation before dependencies, UI or a player are created. */
     protected boolean isHostAllowed() { return true; }
 
@@ -284,6 +296,7 @@ public class MobileNativeActivity extends AppCompatActivity implements MobileNav
             return;
         }
         startupUpdateStarted = true;
+        lastAutoUpdateCheckElapsedMs = SystemClock.elapsedRealtime();
         if (startupPreferences.isStartupUpdateCheckDisabled()) {
             MobileDiagnostics.info("StartupUpdate", "automatic update check disabled by user");
             return;
@@ -333,7 +346,7 @@ public class MobileNativeActivity extends AppCompatActivity implements MobileNav
 
     /** Extends only playback behind the system bars while keeping navigation visible. */
     void setPlaybackWindowMode(boolean playback) {
-        if (mobileRoot == null) return;
+        if (mobileRoot == null || !shouldUseImmersivePlaybackWindow()) return;
         Window window = getWindow();
         View decor = window.getDecorView();
         mobileRoot.setFitsSystemWindows(!playback);

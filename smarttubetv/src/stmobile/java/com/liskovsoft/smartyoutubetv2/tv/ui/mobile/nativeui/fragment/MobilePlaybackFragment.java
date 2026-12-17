@@ -36,6 +36,8 @@ import androidx.lifecycle.ViewModelProvider;
 import com.google.android.exoplayer2.ui.AspectRatioFrameLayout;
 import com.google.android.material.button.MaterialButton;
 import com.liskovsoft.smartyoutubetv2.tv.R;
+import com.liskovsoft.smartyoutubetv2.tv.ui.mobile.automotive.ExperimentalCarVideoActivity;
+import com.liskovsoft.smartyoutubetv2.tv.ui.mobile.automotive.ExperimentalCarVideoGate;
 import com.liskovsoft.smartyoutubetv2.tv.ui.mobile.nativeui.contract.MobilePlayerViewBinder;
 import com.liskovsoft.smartyoutubetv2.tv.ui.mobile.nativeui.core.MobileFragmentSupport;
 import com.liskovsoft.smartyoutubetv2.tv.ui.mobile.nativeui.core.MobileNativeDependencies;
@@ -104,6 +106,7 @@ public final class MobilePlaybackFragment extends Fragment implements TrackPicke
     private AudioManager audioManager;
     private MobilePlaybackSnapshot snapshot;
     private View controls;
+    private View carExitButton;
     private MobileSegmentSeekBar seekBar;
     private MaterialButton playButton;
     private MaterialButton qualityButton;
@@ -120,6 +123,7 @@ public final class MobilePlaybackFragment extends Fragment implements TrackPicke
     private boolean radioAutoplayStarted;
     private boolean radioMode;
     private boolean shortMode;
+    private boolean carProjectedDisplay;
     private String baseAudioTrackId;
     private String lastAlternativeAudioTrackId;
     private String lastSubtitleTrackId;
@@ -213,6 +217,8 @@ public final class MobilePlaybackFragment extends Fragment implements TrackPicke
         }
         radioMode = getArguments() != null && getArguments().getBoolean("radio_mode", false);
         shortMode = getArguments() != null && getArguments().getBoolean(ARG_SHORT_MODE, false);
+        carProjectedDisplay = getActivity() instanceof ExperimentalCarVideoActivity
+                || ExperimentalCarVideoGate.isSecondaryDisplay(getActivity());
         touchSlop = ViewConfiguration.get(requireContext()).getScaledTouchSlop();
         ViewGroup surface = view.findViewById(R.id.mobile_player_surface);
         videoSurface = surface;
@@ -230,6 +236,11 @@ public final class MobilePlaybackFragment extends Fragment implements TrackPicke
         }
 
         controls = view.findViewById(R.id.mobile_player_controls);
+        carExitButton = view.findViewById(R.id.mobile_car_exit_button);
+        if (carExitButton != null) {
+            carExitButton.setOnClickListener(v -> MobileFragmentSupport.navigator(this).goBack());
+            carExitButton.setVisibility(View.GONE);
+        }
         if (controls != null) {
             final int baseLeft = controls.getPaddingLeft();
             final int baseTop = controls.getPaddingTop();
@@ -310,7 +321,7 @@ public final class MobilePlaybackFragment extends Fragment implements TrackPicke
         view.findViewById(R.id.mobile_player_more).setOnClickListener(v -> showAdvancedMenu());
         view.findViewById(R.id.mobile_back_button)
                 .setOnClickListener(v -> {
-                    if (isForcedFullscreen()) exitFullscreen();
+                    if (!carProjectedDisplay && isForcedFullscreen()) exitFullscreen();
                     else MobileFragmentSupport.navigator(this).goBack();
                 });
 
@@ -333,9 +344,9 @@ public final class MobilePlaybackFragment extends Fragment implements TrackPicke
         view.findViewById(R.id.mobile_player_fit).setVisibility(
                 radioMode || !playerPreferences.isFitVisible() ? View.GONE : View.VISIBLE);
         view.findViewById(R.id.mobile_player_pip).setVisibility(
-                radioMode || !playerPreferences.isPipVisible() ? View.GONE : View.VISIBLE);
+                radioMode || carProjectedDisplay || !playerPreferences.isPipVisible() ? View.GONE : View.VISIBLE);
         view.findViewById(R.id.mobile_player_fullscreen).setVisibility(
-                radioMode || !playerPreferences.isFullscreenVisible() ? View.GONE : View.VISIBLE);
+                radioMode || carProjectedDisplay || !playerPreferences.isFullscreenVisible() ? View.GONE : View.VISIBLE);
         view.findViewById(R.id.mobile_player_more).setVisibility(
                 !radioMode && !playerPreferences.isMoreVisible() ? View.GONE : View.VISIBLE);
 
@@ -640,6 +651,7 @@ public final class MobilePlaybackFragment extends Fragment implements TrackPicke
             binding = null;
         }
         controls = null;
+        carExitButton = null;
         seekBar = null;
         playButton = null;
         qualityButton = null;
@@ -964,16 +976,23 @@ public final class MobilePlaybackFragment extends Fragment implements TrackPicke
         if (controls == null) return;
         if (controlsLocked) {
             controls.setVisibility(View.GONE);
+            updateCarExitButtonVisibility(false);
             ui.removeCallbacks(hideControls);
             return;
         }
         controls.setVisibility(visible ? View.VISIBLE : View.GONE);
+        updateCarExitButtonVisibility(visible);
         ui.removeCallbacks(hideControls);
         if (visible && snapshot != null && snapshot.isPlaying()
                 && (radioMode || playerPreferences == null
                 || playerPreferences.isAutoHideControlsEnabled())) {
             ui.postDelayed(hideControls, CONTROLS_TIMEOUT_MS);
         }
+    }
+
+    private void updateCarExitButtonVisibility(boolean controlsVisible) {
+        if (carExitButton == null) return;
+        carExitButton.setVisibility(carProjectedDisplay && !controlsVisible ? View.VISIBLE : View.GONE);
     }
 
     private void keepControlsVisible() {
@@ -1128,6 +1147,7 @@ public final class MobilePlaybackFragment extends Fragment implements TrackPicke
         ui.removeCallbacks(hideUnlockPrompt);
         if (locked) {
             if (controls != null) controls.setVisibility(View.GONE);
+            updateCarExitButtonVisibility(false);
             showUnlockPrompt();
             Toast.makeText(requireContext(), R.string.mobile_player_locked_hint,
                     Toast.LENGTH_SHORT).show();

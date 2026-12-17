@@ -35,4 +35,10 @@ public final class ExperimentalCarVideoActivity extends MobileNativeActivity {
     @Override protected boolean shouldRunStartupFlow() {
         return false;
     }
+
+    @Override protected boolean shouldUseImmersivePlaybackWindow() {
+        // Keep the projected car surface inside Android Auto's safe window bounds so the
+        // player's top bar and back arrow can never be pushed behind car system chrome.
+        return false;
+    }
 }
