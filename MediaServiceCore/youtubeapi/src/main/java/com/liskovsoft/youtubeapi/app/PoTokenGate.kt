@@ -8,19 +8,11 @@ import com.liskovsoft.youtubeapi.app.potokennp2.core.PoTokenResult
 import com.liskovsoft.youtubeapi.app.potokennp2.misc.selectFactory
 import com.liskovsoft.youtubeapi.common.helpers.AppClient
 
-/**
- * PoTokenType
- *
- * `CONTENT` A poToken generated from videoId.
- * Used in DASH/SABR requests (e.g. `pot` param).
- * Previously used in player requests.
- *
- * `SESSION` A poToken generated from visitorData.
- * Usage is unknown. Previously used in DASH/SABR requests (e.g. `pot` param).
- */
 internal object PoTokenGate {
     private var mWebPoToken: PoTokenResult? = null
     private var mCacheResetTimeMs: Long = -1
+    private var mTvCacheResetTimeMs: Long = -1
+    private const val CACHE_RESET_TIME_MS = 60_000L
 
     init {
         PoTokenProviderImpl.poTokenFactory = selectFactory()
@@ -45,19 +37,11 @@ internal object PoTokenGate {
             mWebPoToken?.streamingDataPoToken
         } else PoTokenCloudService.getPoToken()
     }
-    
-    private fun updatePoToken() {
-        if (PoTokenProviderImpl.isWebPotSupported) {
-            //mNpPoToken = null // only refresh
-            mWebPoToken = PoTokenProviderImpl.getWebClientPoToken("") // refresh and preload
-        } else {
-            PoTokenCloudService.updatePoToken()
-        }
-    }
 
     @JvmStatic
     @JvmOverloads
     fun getPoToken(client: AppClient, videoId: String? = null): String? {
+        releaseOtherProviders(client)
         return when {
             client.isWebPotRequired -> if (videoId != null) getWebContentPoToken(videoId) else getWebSessionPoToken()
             client.isTvPotRequired -> TvPoTokenProvider.getSession()?.token
@@ -95,6 +79,7 @@ internal object PoTokenGate {
     fun resetCache(client: AppClient): Boolean {
         return when {
             client.isWebPotRequired -> resetWebCache()
+            client.isTvPotRequired -> resetTvCache()
             else -> false
         }
     }
@@ -102,7 +87,7 @@ internal object PoTokenGate {
     @JvmStatic
     fun resetCache() {
         resetWebCache()
-        TvPoTokenProvider.reset()
+        resetTvCache()
     }
 
     fun getWebVisitorData(): String? {
@@ -120,8 +105,23 @@ internal object PoTokenGate {
         } else
             PoTokenCloudService.resetCache()
 
-        mCacheResetTimeMs = currentTimeMs + 60_000
-
+        mCacheResetTimeMs = currentTimeMs + CACHE_RESET_TIME_MS
         return true
+    }
+
+    private fun resetTvCache(): Boolean {
+        val currentTimeMs = System.currentTimeMillis()
+        if (currentTimeMs < mTvCacheResetTimeMs)
+            return false
+
+        TvPoTokenProvider.reset()
+        mTvCacheResetTimeMs = currentTimeMs + CACHE_RESET_TIME_MS
+        return true
+    }
+
+    private fun releaseOtherProviders(client: AppClient) {
+        if (client.isTvPotRequired) {
+            PoTokenProviderImpl.releaseInBackground()
+        }
     }
 }

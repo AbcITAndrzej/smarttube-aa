@@ -35,7 +35,8 @@ internal class PoTokenWebView private constructor(
 ) : PoTokenGenerator {
     private val webView = WebView(context)
     private val poTokenEmitters = mutableListOf<Pair<String, (String) -> Unit>>()
-    private var expirationMs: Long = -1
+    override var expirationMs: Long = -1
+        private set
     var initError: Throwable? = null
 
     //region Initialization

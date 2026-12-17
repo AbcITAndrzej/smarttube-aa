@@ -4,6 +4,10 @@ import com.google.android.exoplayer2.extractor.ExtractorInput;
 import com.google.android.exoplayer2.extractor.PositionHolder;
 import com.google.android.exoplayer2.extractor.mkv.MatroskaExtractor;
 import com.google.android.exoplayer2.source.sabr.parser.SabrStream;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.PoTokenError;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrBackoffError;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrReloadPlayerError;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrStreamError;
 import com.google.android.exoplayer2.source.sabr.parser.misc.SabrExtractorInput;
 import com.liskovsoft.sharedutils.mylogger.Log;
 
@@ -30,12 +34,13 @@ public class SabrMatroskaAdapter extends MatroskaExtractor {
         try {
             extractorInput.init(input);
             result = super.read(extractorInput, seekPosition);
+        } catch (SabrReloadPlayerError | SabrBackoffError | PoTokenError e) {
+            Log.e(TAG, "Propagating SABR control signal: %s", e.getMessage());
+            throw e;
+        } catch (SabrStreamError e) {
+            Log.e(TAG, "Propagating SABR stream error: %s", e.getMessage());
+            throw e;
         } catch (Exception e) {
-            if (e instanceof IOException && e.getMessage() != null
-                    && e.getMessage().contains(SabrExtractorInput.BACKOFF_MARKER)) {
-                Log.e(TAG, "AA143 propagating SABR backoff: %s", e.getMessage());
-                throw (IOException) e;
-            }
             Log.e(TAG, "User doing seek? %s: %s", e.getClass().getSimpleName(), e.getMessage());
             e.printStackTrace();
         } finally {

@@ -1,8 +1,21 @@
 {
   "package": {
-    "downloadUrl": "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.55/SmartTube-AA-Video-EXP-aa1.55-arm64-v8a.apk",
+    "downloadUrl": "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.56/SmartTube-AA-Video-EXP-aa1.56-arm64-v8a.apk",
     "downloadUrlList_arm64-v8a": [
-      "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.55/SmartTube-AA-Video-EXP-aa1.55-arm64-v8a.apk"
+      "https://github.com/AbcITAndrzej/smarttube-aa/releases/download/aa1.56/SmartTube-AA-Video-EXP-aa1.56-arm64-v8a.apk"
+    ]
+  },
+  "aa1.56-video-exp": {
+    "versionCode": 2440,
+    "changelog": [
+      "Fixed playback cuts, pauses, and 60-second stalls by porting upstream SmartTube SABR ReloadPlayerResponse and PoToken status handling.",
+      "Updated TV and WEB BotGuard PoToken providers (TvPoTokenWebView4 + BotGuardIdentity) to produce trusted tokens and eliminate HTTP 403/ATTESTATION_PENDING interruptions.",
+      "Updated unified JS n/sig challenge solver (yt.solver.core.js) with warm V8 runtime and prevented null caching of TV player code on transient network errors."
+    ],
+    "changelog_pl": [
+      "Naprawiono częste przycięcia, pauzy i zatrzymywanie odtwarzania przez obsługę SABR ReloadPlayerResponse i statusów PoToken z najnowszego SmartTube.",
+      "Zaktualizowano generatory PoToken TV i WEB (TvPoTokenWebView4 + BotGuardIdentity), eliminując błędy 403 i przerwy ATTESTATION_PENDING po ~60 s.",
+      "Zaktualizowano solver wyzwań JS n/sig (yt.solver.core.js) ze współdzielonym V8 i usunięto trwałe cache'owanie pustego skryptu TV po chwilowym błędzie sieci."
     ]
   },
   "aa1.55-video-exp": {

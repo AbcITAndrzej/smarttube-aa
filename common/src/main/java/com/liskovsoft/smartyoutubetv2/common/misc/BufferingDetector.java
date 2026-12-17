@@ -14,6 +14,7 @@ public class BufferingDetector {
     private final Runnable mOnLongBuffering = this::onLongBuffering;
     private final OnLongBuffering mCallback;
     private boolean mIsPlayable;
+    private boolean mIsBuffering;
 
     public interface OnLongBuffering {
         void onLongBuffering();
@@ -30,6 +31,7 @@ public class BufferingDetector {
             mTotalDurationMs = 0;
         }
         mStartTimeMs = currentTimeMs;
+        mIsBuffering = true;
         Utils.postDelayed(mOnLongBuffering, BUFFERING_DURATION_MS - mTotalDurationMs);
     }
 
@@ -38,6 +40,7 @@ public class BufferingDetector {
         long stopTimeMs = System.currentTimeMillis();
         mTotalDurationMs += (stopTimeMs - mStartTimeMs);
         mIsPlayable = true;
+        mIsBuffering = false;
     }
 
     public void start() {
@@ -50,11 +53,16 @@ public class BufferingDetector {
      */
     public void reset() {
         mBeginTimeMs = mStartTimeMs = mTotalDurationMs = 0;
+        mIsBuffering = false;
         Utils.removeCallbacks(mOnLongBuffering);
     }
 
     public boolean isPlayable() {
         return mIsPlayable;
+    }
+
+    public boolean isBuffering() {
+        return mIsBuffering;
     }
 
     private void onLongBuffering() {

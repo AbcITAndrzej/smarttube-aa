@@ -1,6 +1,7 @@
 package com.google.android.exoplayer2.source.sabr.parser;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.extractor.ExtractorInput;
@@ -13,6 +14,7 @@ import com.google.android.exoplayer2.source.sabr.parser.parts.MediaSegmentDataSa
 import com.google.android.exoplayer2.source.sabr.parser.parts.MediaSegmentEndSabrPart;
 import com.google.android.exoplayer2.source.sabr.parser.parts.MediaSegmentInitSabrPart;
 import com.google.android.exoplayer2.source.sabr.parser.parts.PoTokenStatusSabrPart;
+import com.google.android.exoplayer2.source.sabr.parser.parts.PoTokenStatusSabrPart.PoTokenStatus;
 import com.google.android.exoplayer2.source.sabr.parser.parts.RefreshPlayerResponseSabrPart;
 import com.google.android.exoplayer2.source.sabr.parser.parts.SabrPart;
 import com.google.android.exoplayer2.source.sabr.parser.results.ProcessFormatInitializationMetadataResult;
@@ -48,6 +50,7 @@ import java.util.Set;
 
 public class SabrStream {
     private static final String TAG = SabrStream.class.getSimpleName();
+    private static final int MAX_PENDING_RESPONSES_WITHOUT_MEDIA = 3;
     private final int[] KNOWN_PARTS = {
             UMPPartId.MEDIA_HEADER,
             UMPPartId.MEDIA,
@@ -87,6 +90,9 @@ public class SabrStream {
     private final Set<String> diagResponseFormats;
     private int diagReloadCount;
     private List<? extends  SabrPart> multiResult = null;
+    private volatile boolean isInitRequest;
+    @Nullable private volatile PoTokenStatus protectionStatus;
+    private int pendingResponsesWithoutMedia;
 
     private static class NoSegmentsTracker {
         public int consecutiveRequests = 0;
@@ -168,6 +174,26 @@ public class SabrStream {
 
     public void reset() {
         noNewSegmentsTracker.reset();
+    }
+
+    public void onNewResponse() {
+        multiResult = null;
+    }
+
+    public boolean isLive() {
+        return processor.isLive();
+    }
+
+    public void setInitRequest(boolean isInitRequest) {
+        this.isInitRequest = isInitRequest;
+    }
+
+    public boolean isInitRequest() {
+        return isInitRequest;
+    }
+
+    public SabrStreamError getUnthrownError() {
+        return processor.getUnthrownError();
     }
 
     public void reset(int iTag) {
@@ -337,8 +363,28 @@ public class SabrStream {
 
         Log.d(TAG, "Process StreamProtectionStatus: %s", sps);
         ProcessStreamProtectionStatusResult result = processor.processStreamProtectionStatus(sps);
+        PoTokenStatusSabrPart sabrPart = result.sabrPart;
+        if (sabrPart != null && sabrPart.status != protectionStatus) {
+            protectionStatus = sabrPart.status;
+            Log.d(TAG, "V15_SABR_RESPONSE lane=%s protectionStatus=%s", debugTrackName(), sabrPart.status);
+        }
 
-        return result.sabrPart;
+        return sabrPart;
+    }
+
+    @Nullable
+    public PoTokenStatus onResponseEnd(boolean hasMedia) {
+        PoTokenStatus status = protectionStatus;
+        boolean isPending = status == PoTokenStatus.PENDING || status == PoTokenStatus.PENDING_MISSING;
+
+        if (hasMedia || !isPending || isLive()) {
+            pendingResponsesWithoutMedia = 0;
+            return null;
+        }
+
+        pendingResponsesWithoutMedia++;
+
+        return pendingResponsesWithoutMedia >= MAX_PENDING_RESPONSES_WITHOUT_MEDIA ? status : null;
     }
 
     private void processSabrRedirect(UMPPart part) {

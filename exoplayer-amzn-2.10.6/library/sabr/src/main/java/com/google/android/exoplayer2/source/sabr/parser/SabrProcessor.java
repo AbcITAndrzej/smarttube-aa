@@ -5,6 +5,7 @@ import android.util.Base64;
 import androidx.annotation.NonNull;
 
 import com.google.android.exoplayer2.extractor.ExtractorInput;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.PoTokenError;
 import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrStreamError;
 import com.google.android.exoplayer2.source.sabr.parser.misc.Utils;
 import com.google.android.exoplayer2.source.sabr.parser.models.ConsumedRange;
@@ -74,6 +75,7 @@ public class SabrProcessor {
     private final Set<Integer> sabrContextsToSend;
     private final Map<Integer, MediaHeader> initializedFormats;
     private final FormatSelector emptySelector;
+    private SabrStreamError unthrownError;
 
     public SabrProcessor(
             @NonNull String videoPlaybackUstreamerConfig,
@@ -427,6 +429,7 @@ public class SabrProcessor {
 
         if (resultStatus != null) {
             result.sabrPart = new PoTokenStatusSabrPart(resultStatus);
+            this.unthrownError = status != Status.OK ? new PoTokenError(resultStatus) : null;
         }
 
         return result;
@@ -759,6 +762,10 @@ public class SabrProcessor {
 
     public @NonNull Map<Integer, MediaHeader> getInitializedFormats() {
         return initializedFormats;
+    }
+
+    public SabrStreamError getUnthrownError() {
+        return unthrownError;
     }
 
     public void reset(int iTag) {

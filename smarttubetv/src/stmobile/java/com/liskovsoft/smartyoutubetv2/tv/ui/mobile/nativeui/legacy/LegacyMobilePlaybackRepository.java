@@ -1573,6 +1573,9 @@ public final class LegacyMobilePlaybackRepository implements MobilePlaybackRepos
         MobilePlaybackEngine engine = activeEngine();
         return engine == null ? 1f : engine.getVolume();
     }
+    @Override public Throwable getUnthrownError() {
+        return controller == null ? null : controller.getUnthrownError();
+    }
     @Override public void setResizeMode(int mode) { resizeMode = mode; com.google.android.exoplayer2.ui.PlayerView v = surface.get(); if (v != null) v.setResizeMode(mode); }
     @Override public int getResizeMode() { return resizeMode; }
     @Override public void setZoomPercents(int percents) { }

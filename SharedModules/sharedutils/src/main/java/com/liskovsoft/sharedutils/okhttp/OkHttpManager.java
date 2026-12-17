@@ -57,6 +57,12 @@ public class OkHttpManager {
         return doPostRequest(url, getClient(), headers, postBody, contentType);
     }
 
+    public Response doRequest(String url, Map<String, String> headers, @Nullable String postBody, @Nullable String contentType) {
+        return postBody != null
+                ? doPostRequest(url, headers, postBody, contentType)
+                : doGetRequest(url, headers);
+    }
+
     public Response doGetRequest(String url) {
         return doGetRequest(url, getClient());
     }

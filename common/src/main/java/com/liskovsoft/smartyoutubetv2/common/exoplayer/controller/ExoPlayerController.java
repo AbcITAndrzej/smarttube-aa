@@ -13,6 +13,7 @@ import com.google.android.exoplayer2.SimpleExoPlayer;
 import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.source.MergingMediaSource;
 import com.google.android.exoplayer2.source.TrackGroupArray;
+import com.google.android.exoplayer2.source.sabr.manifest.SabrManifest;
 import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
 import com.google.android.exoplayer2.trackselection.TrackSelection;
 import com.google.android.exoplayer2.trackselection.TrackSelectionArray;
@@ -443,6 +444,19 @@ public class ExoPlayerController implements Player.EventListener {
         } else {
             return 1;
         }
+    }
+
+    public Throwable getUnthrownError() {
+        if (mPlayer == null) {
+            return null;
+        }
+
+        Object manifest = mPlayer.getCurrentManifest();
+        if (manifest instanceof SabrManifest) {
+            return ((SabrManifest) manifest).getUnthrownError();
+        }
+
+        return null;
     }
 
     /**

@@ -3,7 +3,14 @@ package com.google.android.exoplayer2.source.sabr.parser.misc;
 import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.extractor.ExtractorInput;
 import com.google.android.exoplayer2.source.sabr.parser.SabrStream;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.PoTokenError;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrBackoffError;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrReloadPlayerError;
 import com.google.android.exoplayer2.source.sabr.parser.parts.MediaSegmentDataSabrPart;
+import com.google.android.exoplayer2.source.sabr.parser.parts.MediaSegmentEndSabrPart;
+import com.google.android.exoplayer2.source.sabr.parser.parts.PoTokenStatusSabrPart;
+import com.google.android.exoplayer2.source.sabr.parser.parts.PoTokenStatusSabrPart.PoTokenStatus;
+import com.google.android.exoplayer2.source.sabr.parser.parts.RefreshPlayerResponseSabrPart;
 import com.google.android.exoplayer2.source.sabr.parser.parts.SabrPart;
 import com.liskovsoft.sharedutils.mylogger.Log;
 
@@ -13,13 +20,16 @@ import java.io.IOException;
 public final class SabrExtractorInput implements ExtractorInput {
     private static final String TAG = SabrExtractorInput.class.getSimpleName();
     private static final boolean ALLOW_END_OF_INPUT = true;
+    private static final int MIN_SWALLOW_BACKOFF_MS = 15_000; // 15 sec
     private final SabrStream sabrStream;
     private ExtractorInput input;
     private long position;
     private long startPosition;
     private int remaining;
     private MediaSegmentDataSabrPart data;
-    private boolean mediaSeen;
+    private boolean isInitEnded;
+    private boolean hasMedia;
+    private boolean isResponseEnded;
 
     public SabrExtractorInput(SabrStream sabrStream) {
         this.sabrStream = sabrStream;
@@ -32,21 +42,23 @@ public final class SabrExtractorInput implements ExtractorInput {
         }
 
         if (this.input != null) {
-            //throw new IllegalStateException("The input should be disposed before initializing");
-            Log.e(TAG, "User doing seek? The input should be disposed before initializing");
+            Log.w(TAG, "A new response before the last was disposed (a seek?): dropping old segment");
+            data = null;
+            sabrStream.onNewResponse();
         }
 
         this.input = input;
         position = input.getPosition();
         startPosition = position;
         remaining = C.LENGTH_UNSET;
-        mediaSeen = false;
+        isInitEnded = false;
+        hasMedia = false;
+        isResponseEnded = false;
     }
 
     public void dispose() {
         if (data != null) {
             if (getAdvance() != data.contentLength) {
-                //throw new IllegalStateException("The SABR read isn't finished yet");
                 Log.e(TAG, "User doing seek? The SABR read isn't finished yet");
             }
         }
@@ -54,8 +66,11 @@ public final class SabrExtractorInput implements ExtractorInput {
         startPosition = 0;
         input = null;
         data = null;
+        isInitEnded = false;
         position = C.POSITION_UNSET;
         remaining = C.LENGTH_UNSET;
+        hasMedia = false;
+        isResponseEnded = false;
     }
 
     @Override
@@ -154,7 +169,7 @@ public final class SabrExtractorInput implements ExtractorInput {
         return -1;
     }
 
-    private void fetchData() throws IOException {
+    private void fetchData() {
         while (true) {
             if (data != null) {
                 long advance = getAdvance();
@@ -168,39 +183,43 @@ public final class SabrExtractorInput implements ExtractorInput {
                 }
             }
 
-            SabrPart sabrPart = sabrStream.parse(input);
-
-            if (sabrPart == null) {
-                // Server may return only NextRequestPolicy with no media. Retrying
-                // immediately burns the requested wait window and can create hundreds
-                // of init requests. Surface only this backoff signal to ExoPlayer so
-                // its normal load-error scheduler performs a delayed retry.
-                if (!mediaSeen) {
-                    int backoffMs = sabrStream.getBackoffTimeMs();
-                    if (backoffMs > 0) {
-                        String msg = BACKOFF_MARKER + backoffMs;
-                        noteBackoffWait();
-                        Log.e(TAG, "AA143 SABR backoff wait: %s ms", backoffMs);
-                        throw new IOException(msg);
-                    }
-                }
+            if (isInitEnded) {
                 break;
             }
 
-            // Debug
-            //if (sabrPart instanceof MediaSegmentDataSabrPart) {
-            //    MediaSegmentDataSabrPart data = (MediaSegmentDataSabrPart) sabrPart;
-            //    Log.e(TAG, "Consumed contentLength: " + data.contentLength);
-            //    data.data.skipFully(data.contentLength);
-            //    continue;
-            //}
+            SabrPart sabrPart = sabrStream.parse(input);
+
+            if (sabrPart instanceof MediaSegmentEndSabrPart && ((MediaSegmentEndSabrPart) sabrPart).isInitSegment
+                    && sabrStream.isInitRequest()) {
+                Log.d(TAG, "Init segment read: the rest of the init chunk's response is skipped");
+                isInitEnded = true;
+                maybeThrowBackoffRequested();
+                break;
+            }
+
+            if (sabrPart == null) {
+                maybeThrowBackoffRequested();
+                maybeThrowAttestationPending();
+                break;
+            }
 
             if (sabrPart instanceof MediaSegmentDataSabrPart) {
                 data = (MediaSegmentDataSabrPart) sabrPart;
                 startPosition = position;
-                mediaSeen = true;
-                clearBackoffWait();
+                hasMedia |= !data.isInitSegment;
                 break;
+            }
+
+            // The server won't send any media until the player response is reloaded.
+            // Ignoring this part leads to an endless init chunk loading loop.
+            if (sabrPart instanceof RefreshPlayerResponseSabrPart) {
+                throwPlayerResponseReloadRequested((RefreshPlayerResponseSabrPart) sabrPart);
+            }
+
+            // The server won't send media past its grace period (about a minute) with this poToken.
+            // Ignoring this part stalls the playback there, at the same position after every reload.
+            if (sabrPart instanceof PoTokenStatusSabrPart) {
+                throwIfAttestationRequired((PoTokenStatusSabrPart) sabrPart);
             }
         }
     }
@@ -324,40 +343,6 @@ public final class SabrExtractorInput implements ExtractorInput {
         throw new EOFException(msg);
     }
 
-    public static final String BACKOFF_MARKER = "AA143 SABR backoff requested, ms=";
-    // A server wait is not a broken URL. Keep it visible so playback recovery
-    // does not abandon SABR after a few seconds, but not forever.
-    private static final int DEFER_FALLBACK_BACKOFFS = 8;
-    private static final long DEFER_FALLBACK_WINDOW_MS = 8_000L;
-    private static volatile int sConsecutiveBackoffs;
-    private static volatile long sLastBackoffRealtimeMs;
-
-    public static void noteBackoffWait() {
-        sLastBackoffRealtimeMs = android.os.SystemClock.elapsedRealtime();
-        if (sConsecutiveBackoffs < Integer.MAX_VALUE) {
-            sConsecutiveBackoffs++;
-        }
-    }
-
-    public static void clearBackoffWait() {
-        sConsecutiveBackoffs = 0;
-        sLastBackoffRealtimeMs = 0L;
-    }
-
-    public static int getConsecutiveBackoffs() {
-        return sConsecutiveBackoffs;
-    }
-
-    /** True while YouTube is still asking us to wait and we have not waited long enough. */
-    public static boolean shouldDeferProgressiveFallback() {
-        int count = sConsecutiveBackoffs;
-        if (count <= 0 || count >= DEFER_FALLBACK_BACKOFFS) {
-            return false;
-        }
-        long ageMs = android.os.SystemClock.elapsedRealtime() - sLastBackoffRealtimeMs;
-        return ageMs >= 0L && ageMs < DEFER_FALLBACK_WINDOW_MS;
-    }
-
     private static void throwShouldNotBeCalled() {
         String msg = "The peek methods shouldn't be called in SABR extractor";
         Log.e(TAG, msg);
@@ -368,5 +353,36 @@ public final class SabrExtractorInput implements ExtractorInput {
         String msg = "SABR chunk boundary exceeded";
         Log.e(TAG, msg);
         throw new IllegalStateException(msg);
+    }
+
+    private static void throwPlayerResponseReloadRequested(RefreshPlayerResponseSabrPart sabrPart) {
+        throw new SabrReloadPlayerError(sabrPart.reloadPlaybackToken);
+    }
+
+    private void maybeThrowBackoffRequested() {
+        int backoffMs = sabrStream.getBackoffTimeMs();
+
+        if (backoffMs > MIN_SWALLOW_BACKOFF_MS) {
+            throw new SabrBackoffError(backoffMs);
+        }
+    }
+
+    private void maybeThrowAttestationPending() {
+        if (isResponseEnded || sabrStream.isInitRequest()) {
+            return;
+        }
+
+        isResponseEnded = true;
+        PoTokenStatus status = sabrStream.onResponseEnd(hasMedia);
+
+        if (status != null) {
+            throw new PoTokenError(status);
+        }
+    }
+
+    private static void throwIfAttestationRequired(PoTokenStatusSabrPart sabrPart) {
+        if (sabrPart.status == PoTokenStatus.INVALID || sabrPart.status == PoTokenStatus.MISSING) {
+            throw new PoTokenError(sabrPart.status);
+        }
     }
 }

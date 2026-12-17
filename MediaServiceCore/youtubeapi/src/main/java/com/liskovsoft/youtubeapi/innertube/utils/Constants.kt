@@ -1,6 +1,7 @@
 package com.liskovsoft.youtubeapi.innertube.utils
 
 import com.liskovsoft.googlecommon.common.helpers.DefaultHeaders
+import com.liskovsoft.youtubeapi.app.potokennp2.misc.BotGuardIdentity
 
 internal object URLS {
     const val YT_BASE = "https://www.youtube.com"
@@ -22,9 +23,6 @@ internal object URLS {
 }
 
 internal object CLIENTS {
-    // V9: refresh the direct iOS playback identity. The old 20.11.6 / iOS 16
-    // identity is the exact client that the session log shows being rejected by
-    // GVS at the deterministic next byte range around one minute.
     val IOS = CLIENT(
         NAME = "iOS",
         VERSION = "21.26.4",
@@ -35,30 +33,23 @@ internal object CLIENTS {
         OS_VERSION = "18.3.2.22D82"
     )
 
-    //val IOS = CLIENT(
-    //    NAME = "iOS",
-    //    VERSION = "20.11.6",
-    //    USER_AGENT = "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
-    //    DEVICE_MAKE = "Apple",
-    //    DEVICE_MODEL = "iPhone16,2",
-    //    OS_NAME = "iOS",
-    //    OS_VERSION = "17.5.1.21F90"
-    //)
-
     val WEB = CLIENT(
         NAME = "WEB",
-        // V11: identity validated by the V8.1 WEB/SABR reference run.
-        VERSION = "2.20260831.01.00",
+        VERSION = "2.20260907.06.00",
         API_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
         API_VERSION = "v1",
         STATIC_VISITOR_ID = "6zpwvWUNAco",
-        SUGG_EXP_ID = "ytzpb5_e2,ytpo.bo.lqp.elu=1,ytpo.bo.lqp.ecsc=1,ytpo.bo.lqp.mcsc=3,ytpo.bo.lqp.mec=1,ytpo.bo.lqp.rw=0.8,ytpo.bo.lqp.fw=0.2,ytpo.bo.lqp.szp=1,ytpo.bo.lqp.mz=3,ytpo.bo.lqp.al=en_us,ytpo.bo.lqp.zrm=1,ytpo.bo.lqp.er=1,ytpo.bo.ro.erl=1,ytpo.bo.ro.mlus=3,ytpo.bo.ro.erls=3,ytpo.bo.qfo.mlus=3,ytzprp.ppp.e=1,ytzprp.ppp.st=772,ytzprp.ppp.p=5"
+        SUGG_EXP_ID = "ytzpb5_e2,ytpo.bo.lqp.elu=1,ytpo.bo.lqp.ecsc=1,ytpo.bo.lqp.mcsc=3,ytpo.bo.lqp.mec=1,ytpo.bo.lqp.rw=0.8,ytpo.bo.lqp.fw=0.2,ytpo.bo.lqp.szp=1,ytpo.bo.lqp.mz=3,ytpo.bo.lqp.al=en_us,ytpo.bo.lqp.zrm=1,ytpo.bo.lqp.er=1,ytpo.bo.ro.erl=1,ytpo.bo.ro.mlus=3,ytpo.bo.ro.erls=3,ytpo.bo.qfo.mlus=3,ytzprp.ppp.e=1,ytzprp.ppp.st=772,ytzprp.ppp.p=5",
+        USER_AGENT = BotGuardIdentity.userAgent,
+        OS_NAME = "Android",
+        OS_VERSION = BotGuardIdentity.ANDROID_VERSION
     )
 
     val MWEB = CLIENT(
         NAME = "MWEB",
-        VERSION = "2.20260205.04.01",
-        API_VERSION = "v1"
+        VERSION = "2.20260907.05.00",
+        API_VERSION = "v1",
+        USER_AGENT = DefaultHeaders.USER_AGENT_MOBILE_WEB
     )
 
     val WEB_KIDS = CLIENT(
@@ -68,20 +59,18 @@ internal object CLIENTS {
 
     val YTMUSIC = CLIENT(
         NAME = "WEB_REMIX",
-        VERSION = "1.20250219.01.00"
+        VERSION = "1.20260707.12.00"
     )
 
     val ANDROID = CLIENT(
         NAME = "ANDROID",
-        VERSION = "21.03.36",
+        VERSION = "21.26.364",
         OS_NAME = "Android",
-        SDK_VERSION = 36,
-        OS_VERSION = "16",
-        USER_AGENT = "com.google.android.youtube/21.03.36(Linux; U; Android 16; en_US; SM-S908E Build/TP1A.220624.014) gzip"
+        SDK_VERSION = 30,
+        OS_VERSION = "11",
+        USER_AGENT = DefaultHeaders.USER_AGENT_ANDROID
     )
 
-    // "Made for kids" videos aren't available with this client
-    // Using a clientVersion>1.65 may return SABR streams only
     val ANDROID_VR = CLIENT(
         NAME = "ANDROID_VR",
         VERSION = "1.65.10",
@@ -121,10 +110,11 @@ internal object CLIENTS {
 
     val WEB_EMBEDDED = CLIENT(
         NAME = "WEB_EMBEDDED_PLAYER",
-        VERSION = "1.20260206.01.00",
+        VERSION = "2.20260908.01.00",
         API_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
         API_VERSION = "v1",
-        STATIC_VISITOR_ID = "6zpwvWUNAco"
+        STATIC_VISITOR_ID = "6zpwvWUNAco",
+        USER_AGENT = DefaultHeaders.USER_AGENT_SAFARI
     )
 
     val WEB_CREATOR = CLIENT(
@@ -168,9 +158,6 @@ internal data class CLIENT(
     val SUGG_EXP_ID: String? = null
 )
 
-/**
- * The keys correspond to the `NAME` fields in [CLIENTS] constant
- */
 internal val CLIENT_NAME_IDS: Map<String, String> = mapOf(
     "iOS" to "5",
     "WEB" to "1",

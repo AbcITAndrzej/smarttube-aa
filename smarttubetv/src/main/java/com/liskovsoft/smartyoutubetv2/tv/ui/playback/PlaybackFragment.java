@@ -1262,6 +1262,11 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     }
 
     @Override
+    public Throwable getUnthrownError() {
+        return mExoPlayerController.getUnthrownError();
+    }
+
+    @Override
     public void setVolume(float volume) {
         mExoPlayerController.setVolume(volume);
     }

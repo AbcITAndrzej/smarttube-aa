@@ -28,6 +28,7 @@ internal class QueryBuilder(private val client: AppClient) {
     private var params: String? = null
     private var poToken: String? = null
     private var livingRoomPoTokenId: String? = null
+    private var reloadPlaybackToken: String? = null
     private var signatureTimestamp: Int? = null
     private var isGeoFixEnabled: Boolean = false
 
@@ -42,6 +43,7 @@ internal class QueryBuilder(private val client: AppClient) {
     fun setPlaylistIndex(playlistIndex: Int?) = apply { this.playlistIndex = playlistIndex }
     fun setPoToken(poToken: String?) = apply { this.poToken = poToken }
     fun setLivingRoomPoTokenId(id: String?) = apply { livingRoomPoTokenId = id }
+    fun setReloadPlaybackToken(token: String?) = apply { reloadPlaybackToken = token }
     fun setClientPlaybackNonce(cpn: String?) = apply { this.cpn = cpn }
     fun setSignatureTimestamp(timestamp: Int?) = apply { signatureTimestamp = timestamp }
     fun setClickTrackingParams(params: String?) = apply { clickTrackingParams = params }
@@ -74,7 +76,8 @@ internal class QueryBuilder(private val client: AppClient) {
 
             // The downgraded legacy TV player uses the same five-digit timestamp as WEB.
             if (signatureTimestamp == null || signatureTimestamp == -1)
-                signatureTimestamp = Helpers.parseInt(
+                signatureTimestamp = if (client == AppClient.WEB_DUMMY) 20522
+                else Helpers.parseInt(
                     if (client.isTvPotRequired) appService.tvSignatureTimestamp else appService.signatureTimestamp
                 ) // get it somewhere else?
         }
@@ -99,7 +102,7 @@ internal class QueryBuilder(private val client: AppClient) {
             json.lineSequence().forEach { append(it.trim()) }
         }
 
-        return result
+        return result.replace(",}", "}")
     }
 
     private fun createClientChunk(): String {
@@ -284,7 +287,8 @@ internal class QueryBuilder(private val client: AppClient) {
                     "devicePlaybackCapabilities": {
                         "supportsVp9Encoding": true,
                         "supportXhr": ${!client.isTVClient}
-                    }
+                    },
+                    ${createReloadPlaybackChunk()}
                 },
             """
         } ?: ""
@@ -310,6 +314,18 @@ internal class QueryBuilder(private val client: AppClient) {
                 """
             } ?: ""
         else ""
+    }
+
+    private fun createReloadPlaybackChunk(): String {
+        return reloadPlaybackToken?.let {
+            """
+                "reloadPlaybackContext": {
+                    "reloadPlaybackParams": {
+                        "token": "$it"
+                    }
+                },
+            """
+        } ?: ""
     }
 
     private fun playerDataCheck() = videoId != null && type == PostDataType.Player

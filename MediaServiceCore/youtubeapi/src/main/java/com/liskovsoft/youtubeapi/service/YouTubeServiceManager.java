@@ -15,6 +15,7 @@ import com.liskovsoft.mediaserviceinterfaces.SignInService;
 import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.youtubeapi.app.AppService;
+import com.liskovsoft.youtubeapi.app.ReloadPlaybackGate;
 import com.liskovsoft.youtubeapi.channelgroups.ChannelGroupServiceImpl;
 import com.liskovsoft.googlecommon.common.locale.LocaleManager;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
@@ -90,6 +91,11 @@ public class YouTubeServiceManager implements ServiceManager {
     }
 
     @Override
+    public void invalidateFormatCache() {
+        getYouTubeMediaItemService().invalidateCache();
+    }
+
+    @Override
     public void refreshCacheIfNeeded() {
         refreshCacheIfNeededInt();
     }
@@ -115,6 +121,12 @@ public class YouTubeServiceManager implements ServiceManager {
     public void applySubtitleFix() {
         getYouTubeMediaItemService().invalidateCache();
         getVideoInfoService().switchNextSubtitle();
+    }
+
+    @Override
+    public void reloadPlayerResponse(String videoId, String reloadPlaybackToken) {
+        getYouTubeMediaItemService().invalidateCache();
+        ReloadPlaybackGate.setToken(videoId, reloadPlaybackToken);
     }
 
     private void refreshCacheIfNeededInt() {

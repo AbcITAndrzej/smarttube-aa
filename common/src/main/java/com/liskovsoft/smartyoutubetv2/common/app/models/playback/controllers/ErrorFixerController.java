@@ -16,7 +16,10 @@ import com.liskovsoft.smartyoutubetv2.common.misc.BufferingDetector.OnLongBuffer
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerTweaksData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
-import com.google.android.exoplayer2.source.sabr.parser.misc.SabrExtractorInput;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.PoTokenError;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrBackoffError;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrReloadPlayerError;
+import com.google.android.exoplayer2.source.sabr.parser.exceptions.SabrStreamError;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 
 import java.net.ConnectException;
@@ -28,6 +31,8 @@ import java.util.List;
 public class ErrorFixerController extends BasePlayerController implements OnLongBuffering {
     private static final String TAG = ErrorFixerController.class.getSimpleName();
     private static final long STREAM_END_THRESHOLD_MS = 180_000;
+    private static final long VIDEO_END_THRESHOLD_MS = 3_000;
+    private static final int MAX_SABR_ERROR_FIX_ATTEMPTS = 1;
     // V13: recover a silent startup stall before the mobile-only 8s watchdog blindly reloads SABR.
     // This controller is shared by TV/mobile, so the policy applies globally rather than by language.
     private static final long STARTUP_PROGRESSIVE_FALLBACK_MS = 7_000;
@@ -35,6 +40,8 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     private final Runnable mStartupProgressiveFallback = this::runStartupProgressiveFallback;
     private VideoLoaderController mVideoLoaderController;
     private long mNextNetworkBackoffLogMs;
+    private String mSabrErrorFixVideoId;
+    private int mSabrErrorFixAttempts;
 
     @Override
     public void onInit() {
@@ -47,12 +54,30 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
         MobileDiagnostics.sessionError("EngineError",
                 "type=" + type + " renderer=" + rendererIndex, error);
 
+        mBufferingDetector.reset();
         runEngineErrorAction(type, rendererIndex, error);
     }
 
     @Override
+    public void onTickle() {
+        handleTickleErrorsIfNeeded();
+    }
+
+    private void handleTickleErrorsIfNeeded() {
+        if (getPlayer() == null || !getPlayer().getPlayWhenReady() || getPlayer().isPlaying() || mBufferingDetector.isBuffering()) {
+            return;
+        }
+
+        handleUnthrownErrors();
+    }
+
+    @Override
     public void onLongBuffering() {
-        if (getPlayer() == null) {
+        if (getPlayer() == null || !getPlayer().getPlayWhenReady()) {
+            return;
+        }
+
+        if (handleUnthrownErrors()) {
             return;
         }
 
@@ -61,17 +86,12 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
                         + " offline=" + isOfflineVideo()
                         + " subtitles=" + isSubtitlesEnabled());
 
-        if (isStreamEnded()) {
+        if (isStreamEnded() || isVideoNearEnd()) {
             getMainController().onPlayEnd();
         } else if (isOfflineVideo() && isSubtitlesEnabled()) {
             // Long loading subtitles cause hangs
             disableSubtitles();
             mVideoLoaderController.reloadVideo();
-        } else if (!mBufferingDetector.isPlayable()
-                && SabrExtractorInput.shouldDeferProgressiveFallback()) {
-            Log.d(TAG, "AA143 long buffer is a SABR backoff; keep the client");
-            MobileDiagnostics.session("AA143", "long-buffer deferred backoffCount="
-                    + SabrExtractorInput.getConsecutiveBackoffs());
         } else if (!mBufferingDetector.isPlayable()
                 && mVideoLoaderController.tryPreserveMultiAudioRecovery("long-buffer")) {
             Log.d(TAG, "V16_MULTI_AUDIO long buffering -> preserve adaptive audio");
@@ -83,12 +103,12 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
             // Match upstream SmartTube: recover a stalled source with fresh adaptive metadata, never
             // by replacing its adaptive stream with a one-audio muxed file.
             MessageHelpers.showLongMessage(getContext(), "Fixing stalled client...");
-            YouTubeServiceManager.instance().applyNoPlaybackFix();
+            YouTubeServiceManager.instance().switchNextClientNow();
             mVideoLoaderController.reloadVideo();
         } else if (!getPlayerTweaksData().isNetworkErrorFixingDisabled()) {
-            // Avoid reloading after lowering quality: restart the engine instead.
-            lowerVideoQuality();
-            mVideoLoaderController.restartEngine();
+            // Upstream: invalidate format cache and reload rather than permanently lowering quality.
+            YouTubeServiceManager.instance().invalidateFormatCache();
+            mVideoLoaderController.reloadVideo();
         }
     }
 
@@ -113,6 +133,7 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     public void onPlay() {
         Utils.removeCallbacks(mStartupProgressiveFallback);
         mBufferingDetector.onStopBuffering();
+        mSabrErrorFixAttempts = 0;
     }
 
     @Override
@@ -128,7 +149,6 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
     @Override
     public void onNewVideo(Video item) {
         Utils.removeCallbacks(mStartupProgressiveFallback);
-        SabrExtractorInput.clearBackoffWait();
         mBufferingDetector.start();
         // Arm recovery from the media lifecycle itself, not only from a buffering
         // callback. Some legacy ExoPlayer/SABR stalls never deliver that callback
@@ -154,14 +174,6 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
             return;
         }
 
-        if (SabrExtractorInput.shouldDeferProgressiveFallback()) {
-            Log.d(TAG, "AA143 defer startup progressive fallback during SABR backoff");
-            MobileDiagnostics.session("AA143", "defer startup progressive backoffCount="
-                    + SabrExtractorInput.getConsecutiveBackoffs());
-            Utils.postDelayed(mStartupProgressiveFallback, STARTUP_PROGRESSIVE_FALLBACK_MS);
-            return;
-        }
-
         if (mVideoLoaderController.tryPreserveMultiAudioRecovery("startup-stall")) {
             Log.d(TAG, "V16_MULTI_AUDIO startup stall -> preserve adaptive audio");
             MobileDiagnostics.session("V16_MULTI_AUDIO", "startup-stall -> adaptive-client-rotation");
@@ -180,13 +192,59 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
             return;
         }
 
-        if (isStreamEnded()) {
-            // Url no longer works (e.g. live stream ended)
+        if (isStreamEnded() || isVideoNearEnd()) {
+            // Url no longer works (e.g. live stream ended) or error on the last segment
             getMainController().onPlayEnd();
             return;
         }
 
-        applyEngineErrorAction(type, rendererIndex, error);
+        // The real error usually is wrapped inside ExoPlayer error wrapper
+        Throwable unwrapped = error != null && error.getCause() != null ? error.getCause() : error;
+
+        if (applySabrErrorAction(unwrapped)) {
+            return;
+        }
+
+        applyEngineErrorAction(type, rendererIndex, unwrapped);
+    }
+
+    private boolean applySabrErrorAction(Throwable error) {
+        Video video = getVideo();
+
+        if (!(error instanceof SabrStreamError) || video == null || checkAttempts(video)) {
+            return false;
+        }
+
+        if (error instanceof SabrReloadPlayerError) {
+            SabrReloadPlayerError reloadError = (SabrReloadPlayerError) error;
+            Log.w(TAG, "SABR ReloadPlayerResponse requested (hasToken=%s); reloading player response",
+                    reloadError.reloadPlaybackToken != null);
+            MobileDiagnostics.session("SABR_RELOAD", "reloadPlayerResponse token="
+                    + (reloadError.reloadPlaybackToken != null));
+            YouTubeServiceManager.instance().reloadPlayerResponse(video.videoId, reloadError.reloadPlaybackToken);
+        } else if (error instanceof SabrBackoffError) {
+            Log.w(TAG, "SABR high backoff requested: %s; invalidating format cache", error.getMessage());
+            MobileDiagnostics.session("SABR_BACKOFF", error.getMessage());
+            YouTubeServiceManager.instance().invalidateFormatCache();
+        } else if (error instanceof PoTokenError) {
+            Log.w(TAG, "SABR PoTokenError: %s; switching client", error.getMessage());
+            MobileDiagnostics.session("SABR_POT", error.getMessage());
+            YouTubeServiceManager.instance().switchNextClient();
+        } else {
+            return false;
+        }
+
+        mVideoLoaderController.reloadVideo();
+        return true;
+    }
+
+    private boolean checkAttempts(Video video) {
+        if (!Helpers.equals(video.videoId, mSabrErrorFixVideoId)) {
+            mSabrErrorFixVideoId = video.videoId;
+            mSabrErrorFixAttempts = 0;
+        }
+
+        return ++mSabrErrorFixAttempts > MAX_SABR_ERROR_FIX_ATTEMPTS;
     }
 
     private void applyEngineErrorAction(int type, int rendererIndex, Throwable error) {
@@ -222,16 +280,6 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
                 getPlayerTweaksData().setPlayerDataSource(PlayerTweaksData.PLAYER_DATA_SOURCE_DEFAULT);
             } else {
                 restartEngine = false;
-            }
-        } else if (Helpers.contains(errorContent, SabrExtractorInput.BACKOFF_MARKER)) {
-            // The wait leaked out of the loader. Do not treat it as a bad URL.
-            Log.d(TAG, "AA143 SABR backoff surfaced; reload without client rotation");
-            MobileDiagnostics.session("AA143", "backoff surfaced; reload SABR without rotation");
-            showMessage = false;
-            restartEngine = false;
-            if (mVideoLoaderController != null
-                    && mVideoLoaderController.isProgressiveFallbackActiveForCurrentVideo()) {
-                mVideoLoaderController.disableProgressiveFallbackForCurrentVideo();
             }
         } else if (type == PlayerEventListener.ERROR_TYPE_SOURCE && rendererIndex == PlayerEventListener.RENDERER_INDEX_UNKNOWN) {
             // NOTE: Starts with any (url deciphered incorrectly)
@@ -295,8 +343,12 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
             getPlayerData().setFormat(FormatItem.AUDIO_HQ_MP4A);
             restartEngine = false;
         } else if (type == PlayerEventListener.ERROR_TYPE_UNEXPECTED) {
-            // IllegalStateException: Buffer too small (5242880 < 7208383)
-            if (Helpers.startsWithAny(errorContent, "Buffer too small", "Invalid to call at Released state; only valid in executing state")) {
+            if (error instanceof PoTokenError) {
+                YouTubeServiceManager.instance().switchNextClient();
+                restartEngine = false;
+                showMessage = false;
+            } else if (Helpers.startsWithAny(errorContent, "Buffer too small", "Invalid to call at Released state; only valid in executing state")) {
+                // IllegalStateException: Buffer too small (5242880 < 7208383)
                 lowerVideoQuality();
                 //restartEngine = false;
             }
@@ -502,6 +554,33 @@ public class ErrorFixerController extends BasePlayerController implements OnLong
 
         return getVideo().isLiveEnd && getPlayer().getDurationMs() > 0
                 && getPlayer().getDurationMs() - getPlayer().getPositionMs() < STREAM_END_THRESHOLD_MS;
+    }
+
+    private boolean isVideoNearEnd() {
+        if (getPlayer() == null || !isOfflineVideo()) {
+            return false;
+        }
+
+        long durationMs = getPlayer().getDurationMs();
+        return durationMs > 0 && durationMs - getPlayer().getPositionMs() < VIDEO_END_THRESHOLD_MS;
+    }
+
+    private boolean handleUnthrownErrors() {
+        if (getPlayer() == null) {
+            return false;
+        }
+
+        Throwable error = getPlayer().getUnthrownError();
+
+        if (error != null) {
+            if (error instanceof PoTokenError && getPlayer().getPositionMs() < 58_000) {
+                return true;
+            }
+            runEngineErrorAction(PlayerEventListener.ERROR_TYPE_UNEXPECTED, PlayerEventListener.RENDERER_INDEX_UNKNOWN, error);
+            return true;
+        }
+
+        return false;
     }
 
     private boolean isOfflineVideo() {

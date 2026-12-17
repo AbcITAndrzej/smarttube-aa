@@ -7,10 +7,12 @@ import com.liskovsoft.sharedutils.mylogger.Log;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.youtubeapi.app.AppService;
 import com.liskovsoft.youtubeapi.app.PoTokenGate;
+import com.liskovsoft.youtubeapi.app.ReloadPlaybackGate;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 import com.liskovsoft.googlecommon.common.helpers.RetrofitHelper;
 import com.liskovsoft.youtubeapi.service.internal.MediaServiceData;
 import com.liskovsoft.youtubeapi.innertube.initialresponse.InitialResponseService;
+import com.liskovsoft.youtubeapi.innertube.ytcfg.YtCfgService;
 import com.liskovsoft.youtubeapi.videoinfo.VideoInfoServiceBase;
 import com.liskovsoft.youtubeapi.videoinfo.models.CaptionTrack;
 import com.liskovsoft.youtubeapi.videoinfo.models.TranslationLanguage;
@@ -78,7 +80,12 @@ public class VideoInfoService extends VideoInfoServiceBase {
 
         mAuthBlock = true;
 
-        VideoInfo result = firstPlayable(videoId, clickTrackingParams);
+        VideoInfo result;
+        try {
+            result = firstPlayable(videoId, clickTrackingParams);
+        } finally {
+            ReloadPlaybackGate.reset(videoId);
+        }
 
         if (result == null) {
             Log.e(TAG, "Can't get video info. videoId: %s", videoId);
@@ -358,7 +365,9 @@ public class VideoInfoService extends VideoInfoServiceBase {
         boolean usesPoTokenVisitor = visitorData != null && !visitorData.isEmpty();
 
         if (!usesPoTokenVisitor) {
-            visitorData = mAppService.getVisitorData();
+            visitorData = Helpers.firstNonNull(
+                    client.isEmbedded() ? YtCfgService.getCachedEmbedVisitorData() : null,
+                    mAppService.getVisitorData());
         }
 
         Log.d(TAG, "V11_SABR_POT request identity client=%s visitorSource=%s",
@@ -435,10 +444,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
                 mCachedTranslationLanguages = result.getTranslationLanguages();
             } else if (mCachedTranslationLanguages != null) {
                 result.setTranslationLanguages(mCachedTranslationLanguages);
-            } else if (result.getClient() != AppClient.WEB) {
+            } else if (result.getClient() != AppClient.WEB && result.getClient() != AppClient.WEB_DUMMY) {
                 mAuthBlock = false;
                 try {
-                    VideoInfo webInfo = getVideoInfo(AppClient.WEB, videoId, clickTrackingParams);
+                    VideoInfo webInfo = getVideoInfo(AppClient.WEB_DUMMY, videoId, clickTrackingParams);
                     if (webInfo != null && webInfo.getTranslationLanguages() != null) {
                         mCachedTranslationLanguages = webInfo.getTranslationLanguages();
                         result.setTranslationLanguages(mCachedTranslationLanguages);
