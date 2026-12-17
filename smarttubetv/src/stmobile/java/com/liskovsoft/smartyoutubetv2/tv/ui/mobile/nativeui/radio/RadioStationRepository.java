@@ -93,7 +93,13 @@ public final class RadioStationRepository {
     private static final String KEY_NEXT_OFFSET = "catalog_next_offset";
     private static final String KEY_END_REACHED = "catalog_end_reached";
     private static final String KEY_RECENT = "recent_station_ids_v2";
-    private static final String API_ROOT = "https://de1.api.radio-browser.info";
+    private static final String[] API_ROOTS = {
+            "https://de2.api.radio-browser.info",
+            "https://fi1.api.radio-browser.info",
+            "https://de1.api.radio-browser.info",
+            "https://all.api.radio-browser.info"
+    };
+    private volatile String activeApiRoot = API_ROOTS[0];
     private static final String STATIONS_PATH = "/json/stations/search?hidebroken=true"
             + "&order=clickcount&reverse=true";
     private static final int PAGE_SIZE = 250;
@@ -598,18 +604,12 @@ public final class RadioStationRepository {
     public void reportClick(String stationId) {
         if (stationId == null || stationId.trim().isEmpty()) return;
         network.execute(() -> {
-            HttpURLConnection connection = null;
             try {
                 String encoded = URLEncoder.encode(stationId, StandardCharsets.UTF_8.name());
-                connection = open(API_ROOT + "/json/url/" + encoded);
-                int code = connection.getResponseCode();
-                closeQuietly(code >= 200 && code < 300
-                        ? connection.getInputStream() : connection.getErrorStream());
-                MobileDiagnostics.debug(TAG, "click id=" + stationId + " response=" + code);
+                fetchBodyWithMirrorFailover("/json/url/" + encoded);
+                MobileDiagnostics.debug(TAG, "click id=" + stationId + " ok host=" + activeApiRoot);
             } catch (Throwable error) {
                 MobileDiagnostics.warn(TAG, "click report failed: " + error.getMessage());
-            } finally {
-                if (connection != null) connection.disconnect();
             }
         });
     }
@@ -642,31 +642,55 @@ public final class RadioStationRepository {
     }
 
     private RadioPage downloadStations(int offset, int limit) throws Exception {
-        HttpURLConnection connection = null;
-        try {
-            String address = API_ROOT + STATIONS_PATH + "&limit=" + Math.max(1, limit)
-                    + "&offset=" + Math.max(0, offset);
-            connection = open(address);
-            int code = connection.getResponseCode();
-            if (code < 200 || code >= 300) throw new IllegalStateException("HTTP " + code);
-            String body = readAll(connection.getInputStream());
-            JSONArray array = new JSONArray(body);
-            Map<String, RadioStation> byStream = new LinkedHashMap<>();
-            for (int index = 0; index < array.length(); index++) {
-                JSONObject value = array.optJSONObject(index);
-                if (value == null || value.optInt("lastcheckok", 0) != 1) continue;
-                RadioStation station = RadioStation.fromJson(value);
-                if (station == null) continue;
-                String key = normalizedStreamKey(station.getStreamUrl());
-                RadioStation previous = byStream.get(key);
-                if (previous == null || station.getClickCount() > previous.getClickCount()) {
-                    byStream.put(key, station);
-                }
+        String path = STATIONS_PATH + "&limit=" + Math.max(1, limit)
+                + "&offset=" + Math.max(0, offset);
+        String body = fetchBodyWithMirrorFailover(path);
+        JSONArray array = new JSONArray(body);
+        Map<String, RadioStation> byStream = new LinkedHashMap<>();
+        for (int index = 0; index < array.length(); index++) {
+            JSONObject value = array.optJSONObject(index);
+            if (value == null || value.optInt("lastcheckok", 0) != 1) continue;
+            RadioStation station = RadioStation.fromJson(value);
+            if (station == null) continue;
+            String key = normalizedStreamKey(station.getStreamUrl());
+            RadioStation previous = byStream.get(key);
+            if (previous == null || station.getClickCount() > previous.getClickCount()) {
+                byStream.put(key, station);
             }
-            return new RadioPage(new ArrayList<>(byStream.values()), array.length());
-        } finally {
-            if (connection != null) connection.disconnect();
         }
+        return new RadioPage(new ArrayList<>(byStream.values()), array.length());
+    }
+
+    private String fetchBodyWithMirrorFailover(String pathAndQuery) throws Exception {
+        List<String> candidates = new ArrayList<>(API_ROOTS.length);
+        String preferred = activeApiRoot;
+        if (preferred != null && !preferred.isEmpty()) candidates.add(preferred);
+        for (String root : API_ROOTS) {
+            if (!candidates.contains(root)) candidates.add(root);
+        }
+        Exception lastError = null;
+        for (String root : candidates) {
+            HttpURLConnection connection = null;
+            try {
+                connection = open(root + pathAndQuery);
+                int code = connection.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    closeQuietly(connection.getErrorStream());
+                    throw new IllegalStateException("HTTP " + code + " (" + root + ")");
+                }
+                String body = readAll(connection.getInputStream());
+                activeApiRoot = root;
+                return body;
+            } catch (Exception error) {
+                lastError = error;
+                MobileDiagnostics.warn(TAG,
+                        "mirror failed root=" + root + " error=" + error.getMessage());
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        }
+        if (lastError != null) throw lastError;
+        throw new IllegalStateException("Brak dostępnego serwera Radio Browser");
     }
 
     private int mergePageLocked(List<RadioStation> page) {
@@ -825,44 +849,34 @@ public final class RadioStationRepository {
 
     private List<RadioStation> downloadSearch(String field, String value, String countryCode,
                                               String tag, boolean exactName) throws Exception {
-        StringBuilder address = new StringBuilder(API_ROOT).append(STATIONS_PATH)
+        StringBuilder path = new StringBuilder(STATIONS_PATH)
                 .append("&limit=").append(REMOTE_SEARCH_LIMIT)
                 .append("&offset=0");
         String cleanField = field == null ? "" : field.trim();
         String cleanValue = value == null ? "" : value.trim();
         if (!cleanField.isEmpty() && !cleanValue.isEmpty()) {
-            address.append('&').append(cleanField).append('=')
+            path.append('&').append(cleanField).append('=')
                     .append(urlEncode(cleanValue));
-            if ("name".equals(cleanField) && exactName) address.append("&nameExact=true");
-            if ("country".equals(cleanField) && exactName) address.append("&countryExact=true");
-            if ("tag".equals(cleanField) && exactName) address.append("&tagExact=true");
+            if ("name".equals(cleanField) && exactName) path.append("&nameExact=true");
+            if ("country".equals(cleanField) && exactName) path.append("&countryExact=true");
+            if ("tag".equals(cleanField) && exactName) path.append("&tagExact=true");
         }
         String code = normalizeCountryCode(countryCode);
-        if (!code.isEmpty()) address.append("&countrycode=").append(urlEncode(code));
+        if (!code.isEmpty()) path.append("&countrycode=").append(urlEncode(code));
         String wantedTag = normalizeTag(tag);
         if (!wantedTag.isEmpty() && !("tag".equals(cleanField)
                 && wantedTag.equals(normalizeTag(cleanValue)))) {
-            address.append("&tag=").append(urlEncode(wantedTag)).append("&tagExact=true");
+            path.append("&tag=").append(urlEncode(wantedTag)).append("&tagExact=true");
         }
-        HttpURLConnection connection = null;
-        try {
-            connection = open(address.toString());
-            int codeResponse = connection.getResponseCode();
-            if (codeResponse < 200 || codeResponse >= 300) {
-                throw new IllegalStateException("HTTP " + codeResponse);
-            }
-            JSONArray array = new JSONArray(readAll(connection.getInputStream()));
-            List<RadioStation> result = new ArrayList<>();
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject json = array.optJSONObject(i);
-                if (json == null || json.optInt("lastcheckok", 0) != 1) continue;
-                RadioStation station = RadioStation.fromJson(json);
-                if (station != null) result.add(station);
-            }
-            return result;
-        } finally {
-            if (connection != null) connection.disconnect();
+        JSONArray array = new JSONArray(fetchBodyWithMirrorFailover(path.toString()));
+        List<RadioStation> result = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject json = array.optJSONObject(i);
+            if (json == null || json.optInt("lastcheckok", 0) != 1) continue;
+            RadioStation station = RadioStation.fromJson(json);
+            if (station != null) result.add(station);
         }
+        return result;
     }
 
     private List<RadioStation> applyFavoriteState(List<RadioStation> values) {
